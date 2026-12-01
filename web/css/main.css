@@ -49,7 +49,7 @@
     --radius-pill: 999px;
 
     /* Back-compat shims for existing rules */
-    --bg-primary: var(--bg-0);
+    --bg-primary: #050505;
     --bg-secondary: var(--bg-1);
     --bg-tertiary: var(--bg-2);
     --bg-glass: rgba(8, 8, 8, 0.92);

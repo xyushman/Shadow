@@ -11,7 +11,7 @@ from pathlib import Path
 
 # --bg-primary in web/css/main.css. Also the native window colour, so nothing
 # flashes white before WebView2 paints its first frame.
-WINDOW_BACKGROUND = "#08080F"
+WINDOW_BACKGROUND = "#050505"
 
 LOGO_PATH = Path(__file__).resolve().parent.parent / "web" / "img" / "aura-logo.png"
 
@@ -33,7 +33,7 @@ _TEMPLATE = """<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>Aura AI</title>
+<title>Nyx</title>
 <style>
   html, body { margin: 0; height: 100%; overflow: hidden; color-scheme: dark; }
   body {
@@ -149,9 +149,9 @@ _TEMPLATE = """<!DOCTYPE html>
 </style>
 </head>
 <body>
-  <div class="splash" role="status" aria-label="Starting Aura AI">
+  <div class="splash" role="status" aria-label="Starting Nyx">
     __LOGO__
-    <div class="logo">AURA AI</div>
+    <div class="logo">NYX</div>
     <div class="tagline">AI Interview Coach</div>
     <div class="track"></div>
     <div class="status" id="status" hidden></div>

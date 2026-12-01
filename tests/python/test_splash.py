@@ -32,7 +32,7 @@ class SplashTests(unittest.TestCase):
             self.assertEqual(splash._logo_markup(), "")
 
     def test_shows_the_product_name(self):
-        self.assertIn(">AURA AI<", splash.SPLASH_HTML)
+        self.assertIn(">NYX<", splash.SPLASH_HTML)
 
     def test_background_matches_the_app_theme(self):
         css = (REPO_ROOT / "web" / "css" / "main.css").read_text(encoding="utf-8")
