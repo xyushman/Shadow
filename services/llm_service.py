@@ -6,6 +6,7 @@ from datetime import datetime
 from openai import AsyncOpenAI, APIStatusError
 from core.config import settings
 from core.key_utils import usable_keys
+from core.paths import config_path
 from core.prompts import get_interview_answer_prompt, get_quick_response_prompt
 from core.retry_utils import is_rate_limit_error, cooldown_seconds
 from services.context_manager import PersistentContextManager
@@ -184,7 +185,7 @@ class LLMManager:
                     "model": self.model_name,
                     "temperature": 0.3,
                     "top_p": 0.85,
-                    "max_tokens": 8000
+                    "max_tokens": settings.LLM_MAX_TOKENS
                 }
 
                 # Add provider-specific routing if available
@@ -314,6 +315,7 @@ class MultiLLMManager:
         self.auto_switch_enabled = True
         self.health_check_interval = 300  # 5 minutes
         self.last_health_check = None
+        self.last_health_results: Dict[str, bool] = {}
         # Per-preset alternate models of the same provider. Used when the
         # selected model is rate-limited (e.g. Gemini 3.8 Flash's low RPD).
         self.model_fallbacks: Dict[str, List[LLMManager]] = {}
@@ -323,7 +325,7 @@ class MultiLLMManager:
         """Load primary and optional secondary configurations"""
         try:
             # Load providers from JSON using high-performance orjson
-            with open("ai_providers.json", "rb") as f:
+            with open(config_path("ai_providers.json"), "rb") as f:
                 providers_config = orjson.loads(f.read())
 
             self._provider_configs = {
@@ -469,21 +471,28 @@ class MultiLLMManager:
         print(f"🔒 Shared context initialized for candidate: {onboarding_data.get('name', 'Unknown')}")
 
     async def perform_health_checks(self) -> Dict[str, bool]:
-        """Perform health checks on all providers"""
-        health_results = {}
-        
-        for preset_key, manager in self.providers.items():
+        """Check every provider concurrently and cache the result.
+
+        Sequential checks made interview startup wait five seconds per provider,
+        and callers used to invoke this twice before the UI was ready. One pass
+        in parallel bounds the wait at the slowest single provider.
+        """
+        async def check_one(preset_key: str, manager: LLMManager):
             try:
                 is_healthy = await manager.health_check()
-                health_results[preset_key] = is_healthy
                 status = "✅ Healthy" if is_healthy else f"❌ Unhealthy: {manager.last_error}"
-                print(f"🏥 Health check {preset_key}: {status}")
             except Exception as e:
-                health_results[preset_key] = False
-                print(f"🏥 Health check {preset_key}: ❌ Failed - {e}")
-        
+                is_healthy = False
+                status = f"❌ Failed - {e}"
+            print(f"🏥 Health check {preset_key}: {status}")
+            return preset_key, is_healthy
+
+        pairs = await asyncio.gather(
+            *(check_one(key, manager) for key, manager in self.providers.items())
+        )
+        self.last_health_results = dict(pairs)
         self.last_health_check = datetime.now()
-        return health_results
+        return self.last_health_results
 
     async def switch_preset(self, preset_key: str) -> Tuple[bool, Dict[str, Any]]:
         """Switch to a different preset with validation"""

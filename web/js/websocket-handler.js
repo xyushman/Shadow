@@ -242,6 +242,10 @@ export class WebSocketHandler {
     }
 
     handleAiAnswerComplete(payload) {
+        if (payload && payload.success === false) {
+            liveInterviewUI.failStreamingResponse(payload);
+            return;
+        }
         liveInterviewUI.finalizeStreamingResponse(payload);
     }
 

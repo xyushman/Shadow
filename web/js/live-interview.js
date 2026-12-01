@@ -1115,6 +1115,15 @@ class LiveInterviewUI {
             
             // Only process content if not force finalizing
             if (!metadata.forceFinalize && this.currentStreamingContent) {
+                // `answer` is authoritative. A fallback model can answer without
+                // sending any stream chunks, in which case the parser buffer is
+                // empty and finalize() would render a blank response. Re-seeding
+                // it also prevents a failed stream's partial text from being
+                // mixed with the fallback answer.
+                if (typeof metadata.answer === 'string' && metadata.answer.trim()) {
+                    this.markdownParser.reset();
+                    this.markdownParser.processChunk(metadata.answer);
+                }
                 // Finalize the markdown parser to process any remaining content
                 // The markdown parser already handles thinking content filtering
                 const finalContent = this.markdownParser.finalize();
@@ -1162,24 +1171,42 @@ class LiveInterviewUI {
         this.currentStreamingContent = null;
     }
 
+    // Clear a failed answer instead of leaving "Thinking..." on screen forever.
+    failStreamingResponse(payload = {}) {
+        if (this.currentStreamingElement) {
+            this.currentStreamingElement.classList.add('complete');
+            this.currentStreamingElement.remove();
+        }
+        this.currentStreamingElement = null;
+        this.currentStreamingContent = null;
+        this.markdownParser.reset();
+
+        const message = payload.message || payload.answer
+            || 'The AI service could not answer that question.';
+        this.addMessage(`❌ ${message}`, "system-error");
+        this.showActivity('Listening...');
+    }
+
     // Add response metadata (preset info, errors, etc.)
     addResponseMetadata(element, metadata) {
         if (!element) return;
         
         let metaHTML = '';
         
-        // Always show model info in minimalistic way
-        if (metadata.preset && metadata.preset.model) {
-            const modelName = metadata.preset.model.length > 25 ? 
-                metadata.preset.model.substring(0, 25) + '...' : 
-                metadata.preset.model;
+        // Backend sends `preset_used` / `fallback_used` at the top level; older
+        // callers may still send nested objects.
+        const preset = metadata.preset_used || metadata.preset;
+        if (preset && preset.model) {
+            const modelName = preset.model.length > 25 ? 
+                preset.model.substring(0, 25) + '...' : 
+                preset.model;
             metaHTML += `<div class="response-meta model-info">
                 🧠 ${modelName}
             </div>`;
         }
         
         // Show fallback info if used
-        if (metadata.fallback && metadata.fallback.fallback_used) {
+        if (metadata.fallback_used || (metadata.fallback && metadata.fallback.fallback_used)) {
             metaHTML += `<div class="response-meta fallback-info">
                 🔄 Backup used
             </div>`;
@@ -1194,7 +1221,7 @@ class LiveInterviewUI {
         
         if (metaHTML) {
             element.insertAdjacentHTML('beforeend', metaHTML);
-            console.log('📡 Metadata added:', metadata.preset?.model || 'Unknown model');
+            console.log('📡 Metadata added:', preset?.model || 'Unknown model');
         }
     }
 

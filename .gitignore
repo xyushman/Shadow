@@ -17,5 +17,12 @@ node_modules/
 dist/
 build/
 *.spec
+# Keep the two Nyx packaging specs under version control
+!Nyx.spec
+!NyxOneFile.spec
+
+# --- Frozen-build diagnostics ---
+nyx.log
+
 # AI Provider configuration file with secret keys
 ai_providers.json

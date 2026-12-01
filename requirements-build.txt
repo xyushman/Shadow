@@ -1,0 +1,2 @@
+# Only needed to produce the Windows .exe — not required to run from source.
+pyinstaller>=6.10
