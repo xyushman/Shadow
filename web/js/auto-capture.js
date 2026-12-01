@@ -6,7 +6,9 @@
 // backend turns it into an answer.
 import screenshotService from './screenshot-service.js';
 
-const POLL_MS = 1200;
+// Each poll asks the backend for a fresh GDI screen grab. 2.5s keeps the
+// hands-free feature responsive without keeping a CPU core busy all interview.
+const POLL_MS = 2500;
 const SETTLE_MS = 1400;
 const COOLDOWN_MS = 8000;
 const DIFF_THRESHOLD = 0.06;

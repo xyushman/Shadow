@@ -1,20 +1,112 @@
+import asyncio
 import orjson
 import aiofiles
 import base64
 import io
+from pathlib import Path
 from fastapi import APIRouter, HTTPException
 from PIL import ImageGrab
 from pydantic import BaseModel
 from core.config import settings
 from core.key_utils import resolve_provider_keys
+from core.paths import config_path, resource_path
 import window_manager
 from services.llm_service import verify_provider_connection
 from services.vision_service import verify_vision_provider_connection
 from core.env_utils import env_manager
 import shutil
-import os
 
 router = APIRouter()
+
+
+def _providers_file() -> Path:
+    """Writable provider config (next to the .exe in a frozen build)."""
+    return config_path("ai_providers.json")
+
+
+def _ensure_providers_file() -> bool:
+    """Seed the writable provider config from the bundled template if missing."""
+    target = _providers_file()
+    if target.exists():
+        return True
+    template = resource_path("ai_providers.example.json")
+    if not template.exists():
+        return False
+    target.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(template, target)
+    return True
+
+
+def _grab_screen_data_url() -> str:
+    """Synchronous GDI capture; callers must run this off the event loop."""
+    img = ImageGrab.grab(all_screens=False)
+    max_edge = 1920
+    w, h = img.size
+    if max(w, h) > max_edge:
+        scale = max_edge / max(w, h)
+        img = img.resize((int(w * scale), int(h * scale)))
+    buf = io.BytesIO()
+    img.convert("RGB").save(buf, format="JPEG", quality=80)
+    b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+    return f"data:image/jpeg;base64,{b64}"
+
+
+def _grab_screen_signature() -> list:
+    """Tiny grayscale fingerprint; callers must run this off the event loop."""
+    img = ImageGrab.grab(all_screens=False).convert("L").resize((24, 14))
+    return list(img.getdata())
+
+
+def _read_clipboard_text() -> str:
+    """Clipboard access is STA-bound, so initialise COM on this worker thread."""
+    import pythoncom
+    import win32clipboard
+
+    text = ""
+    pythoncom.CoInitialize()
+    clipboard_open = False
+    try:
+        win32clipboard.OpenClipboard()
+        clipboard_open = True
+        if win32clipboard.IsClipboardFormatAvailable(win32clipboard.CF_UNICODETEXT):
+            text = win32clipboard.GetClipboardData(win32clipboard.CF_UNICODETEXT) or ""
+        elif win32clipboard.IsClipboardFormatAvailable(win32clipboard.CF_TEXT):
+            raw = win32clipboard.GetClipboardData(win32clipboard.CF_TEXT)
+            text = raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else str(raw)
+    finally:
+        if clipboard_open:
+            win32clipboard.CloseClipboard()
+        pythoncom.CoUninitialize()
+    return text
+
+
+def _list_audio_devices() -> dict:
+    """Synchronous WASAPI device enumeration; offloaded from the event loop."""
+    import pyaudiowpatch as pyaudio
+
+    devices = []
+    pa = pyaudio.PyAudio()
+    try:
+        for idx in range(pa.get_device_count()):
+            try:
+                info = pa.get_device_info_by_index(idx)
+            except Exception:
+                continue
+            if info.get("maxInputChannels", 0) > 0 and not info.get("isLoopbackDevice"):
+                devices.append({
+                    "index": idx,
+                    "name": info.get("name", f"Device {idx}"),
+                    "defaultRate": int(round(info.get("defaultSampleRate", 48000))),
+                })
+        try:
+            default_idx = pa.get_default_input_device_info().get("index")
+        except Exception:
+            default_idx = devices[0]["index"] if devices else None
+    finally:
+        pa.terminate()
+    if not devices:
+        raise HTTPException(status_code=500, detail="No input devices found")
+    return {"devices": devices, "defaultIndex": default_idx}
 
 class TransparencyRequest(BaseModel):
     transparency: float  # 0.0 to 1.0
@@ -51,14 +143,10 @@ async def get_ai_providers():
     to the frontend, excluding sensitive API keys.
     """
     try:
-        if not os.path.exists("ai_providers.json"):
-            if os.path.exists("ai_providers.example.json"):
-                print("📝 ai_providers.json not found, creating from example...")
-                shutil.copy("ai_providers.example.json", "ai_providers.json")
-            else:
-                raise HTTPException(status_code=404, detail="ai_providers.json and example not found")
+        if not _ensure_providers_file():
+            raise HTTPException(status_code=404, detail="ai_providers.json and example not found")
 
-        async with aiofiles.open("ai_providers.json", "rb") as f:
+        async with aiofiles.open(_providers_file(), "rb") as f:
             file_content = await f.read()
             providers = orjson.loads(file_content)
         
@@ -97,13 +185,10 @@ async def get_ai_providers_full():
     Used for the advanced configuration UI.
     """
     try:
-        if not os.path.exists("ai_providers.json"):
-             if os.path.exists("ai_providers.example.json"):
-                shutil.copy("ai_providers.example.json", "ai_providers.json")
-             else:
-                return []
-                
-        async with aiofiles.open("ai_providers.json", "rb") as f:
+        if not _ensure_providers_file():
+            return []
+
+        async with aiofiles.open(_providers_file(), "rb") as f:
             file_content = await f.read()
             return orjson.loads(file_content)
     except Exception as e:
@@ -113,7 +198,9 @@ async def get_ai_providers_full():
 async def save_ai_providers(request: SaveProvidersRequest):
     """Saves the full provider configuration to ai_providers.json."""
     try:
-        async with aiofiles.open("ai_providers.json", "wb") as f:
+        target = _providers_file()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        async with aiofiles.open(target, "wb") as f:
             await f.write(orjson.dumps(request.providers, option=orjson.OPT_INDENT_2))
         return {"success": True, "message": "AI Providers saved successfully"}
     except Exception as e:
@@ -144,7 +231,7 @@ async def verify_ai_provider(request: ProviderVerifyRequest):
     Tries all available apiKeys if the first one fails.
     """
     try:
-        async with aiofiles.open("ai_providers.json", "rb") as f:
+        async with aiofiles.open(_providers_file(), "rb") as f:
             file_content = await f.read()
             providers = orjson.loads(file_content)
         
@@ -182,7 +269,7 @@ async def verify_vision_ai_provider(request: ProviderVerifyRequest):
     Tries all available apiKeys if the first one fails.
     """
     try:
-        async with aiofiles.open("ai_providers.json", "rb") as f:
+        async with aiofiles.open(_providers_file(), "rb") as f:
             file_content = await f.read()
             providers = orjson.loads(file_content)
         
@@ -236,17 +323,8 @@ async def verify_vision_ai_provider(request: ProviderVerifyRequest):
 async def capture_screen():
     """Capture the primary screen and return a JPEG data URL (no browser permission needed)."""
     try:
-        img = ImageGrab.grab(all_screens=False)
-        # Downscale large captures to bound payload size.
-        max_edge = 1920
-        w, h = img.size
-        if max(w, h) > max_edge:
-            scale = max_edge / max(w, h)
-            img = img.resize((int(w * scale), int(h * scale)))
-        buf = io.BytesIO()
-        img.convert("RGB").save(buf, format="JPEG", quality=80)
-        b64 = base64.b64encode(buf.getvalue()).decode("ascii")
-        return {"success": True, "dataUrl": f"data:image/jpeg;base64,{b64}"}
+        data_url = await asyncio.to_thread(_grab_screen_data_url)
+        return {"success": True, "dataUrl": data_url}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Screen capture failed: {e}")
 
@@ -254,56 +332,25 @@ async def capture_screen():
 async def native_audio_status():
     """Reports whether the backend can capture audio itself (zero permission prompts)."""
     from services.audio_capture import probe_native_audio
-    return probe_native_audio()
+    return await asyncio.to_thread(probe_native_audio)
 
 
 @router.get("/api/native-audio/devices")
 async def native_audio_devices():
     """Lists input devices so the mic dropdown can be filled without getUserMedia."""
-    import pyaudiowpatch as pyaudio
-    devices = []
     try:
-        pa = pyaudio.PyAudio()
+        return await asyncio.to_thread(_list_audio_devices)
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Audio device list failed: {e}")
-    try:
-        for idx in range(pa.get_device_count()):
-            try:
-                info = pa.get_device_info_by_index(idx)
-            except Exception:
-                continue
-            if info.get("maxInputChannels", 0) > 0 and not info.get("isLoopbackDevice"):
-                devices.append({
-                    "index": idx,
-                    "name": info.get("name", f"Device {idx}"),
-                    "defaultRate": int(round(info.get("defaultSampleRate", 48000))),
-                })
-        try:
-            default_idx = pa.get_default_input_device_info().get("index")
-        except Exception:
-            default_idx = devices[0]["index"] if devices else None
-    finally:
-        pa.terminate()
-    if not devices:
-        raise HTTPException(status_code=500, detail="No input devices found")
-    return {"devices": devices, "defaultIndex": default_idx}
 
 
 @router.get("/api/clipboard")
 async def read_clipboard():
     """Reads the current clipboard text (no browser permission needed)."""
-    import win32clipboard
-    text = ""
     try:
-        win32clipboard.OpenClipboard()
-        try:
-            if win32clipboard.IsClipboardFormatAvailable(win32clipboard.CF_UNICODETEXT):
-                text = win32clipboard.GetClipboardData(win32clipboard.CF_UNICODETEXT) or ""
-            elif win32clipboard.IsClipboardFormatAvailable(win32clipboard.CF_TEXT):
-                raw = win32clipboard.GetClipboardData(win32clipboard.CF_TEXT)
-                text = raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else str(raw)
-        finally:
-            win32clipboard.CloseClipboard()
+        text = await asyncio.to_thread(_read_clipboard_text)
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Clipboard read failed: {e}")
     return {"success": True, "text": text}
@@ -313,8 +360,8 @@ async def read_clipboard():
 async def screen_signature():
     """Tiny grayscale fingerprint of the screen for cheap question-change detection."""
     try:
-        img = ImageGrab.grab(all_screens=False).convert("L").resize((24, 14))
-        return {"success": True, "grid": list(img.getdata())}
+        grid = await asyncio.to_thread(_grab_screen_signature)
+        return {"success": True, "grid": grid}
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Screen signature failed: {e}")
 

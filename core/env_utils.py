@@ -2,11 +2,15 @@ import os
 import re
 from typing import Dict, Optional
 
+from core.paths import config_path
+
 class EnvManager:
     """Manages reading and writing to the .env file while preserving structure and comments."""
     
-    def __init__(self, file_path: str = ".env"):
-        self.file_path = file_path
+    def __init__(self, file_path: Optional[str] = None):
+        # Frozen builds write to the .env next to the .exe, not into the
+        # read-only bundle (or wherever the process happened to be launched).
+        self.file_path = str(file_path) if file_path is not None else str(config_path(".env"))
 
     def update_key(self, key: str, value: str) -> bool:
         """

@@ -9,6 +9,7 @@ from datetime import datetime
 from openai import AsyncOpenAI, APIStatusError
 from core.config import settings
 from core.key_utils import usable_keys
+from core.paths import config_path
 from core.retry_utils import is_rate_limit_error, cooldown_seconds
 
 
@@ -323,7 +324,7 @@ class VisionService:
     def _load_provider_configs(self):
         """Cache all provider entries from ai_providers.json for fallback lookups."""
         try:
-            with open("ai_providers.json", "rb") as f:
+            with open(config_path("ai_providers.json"), "rb") as f:
                 providers = orjson.loads(f.read())
             self._provider_configs = {
                 p["name"]: p for p in providers if isinstance(p, dict) and p.get("name")
@@ -341,7 +342,7 @@ class VisionService:
             provider_config = self._provider_configs.get(provider_name)
             if not provider_config:
                 # Fallback to reading the file directly if cache missed
-                with open("ai_providers.json", "rb") as f:
+                with open(config_path("ai_providers.json"), "rb") as f:
                     providers_config = orjson.loads(f.read())
                 for pc in providers_config:
                     if isinstance(pc, dict) and pc.get("name") == provider_name:

@@ -1,8 +1,14 @@
 import os
 import sys
-from pathlib import Path
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from dotenv import dotenv_values
+
+from core.paths import config_path
+
+# Frozen builds keep the writable .env next to the .exe; source runs keep the
+# original repo-root path.
+ENV_FILE = config_path(".env")
+PROVIDERS_FILE = config_path("ai_providers.json")
 
 # Keep diagnostic prints safe when this module is imported outside main.py
 # (which already does the same guarded reconfigure on a Windows cp1252 console).
@@ -43,12 +49,14 @@ class Settings(BaseSettings):
     VISION_COMPACT_PROMPT: bool = True
     LLM_TIMEOUT_S: float = 25.0             # per model/key attempt
     LLM_TOTAL_TIMEOUT_S: float = 32.0       # whole fallback chain
+    LLM_MAX_TOKENS: int = 2000              # cap answer length so replies stay spoken-length
+    TRANSCRIPT_SETTLE_MS: int = 600         # extra quiet time after a final transcript
     MAX_HISTORY_CHARS: int = 1200           # cap each past AI answer in prompts
     MAX_VISION_HISTORY_CHARS: int = 350     # vision analyses are much larger
     MAX_FALLBACK_MODELS_PER_PROVIDER: int = 2
 
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=str(ENV_FILE),
         env_file_encoding='utf-8',
         case_sensitive=True,
         extra='ignore'  # <-- This is the simple fix. It tells Pydantic to ignore unknown env vars.
@@ -56,7 +64,7 @@ class Settings(BaseSettings):
 
 # --- Manual Override for .env Priority ---
 # Load settings from .env file first
-env_settings = Settings(_env_file=".env", _env_file_encoding='utf-8')
+env_settings = Settings(_env_file=str(ENV_FILE), _env_file_encoding='utf-8')
 
 # Now create the final settings instance.
 # By passing `env_settings` as keyword arguments, we force its values to take
@@ -82,7 +90,7 @@ def config_issues() -> list:
             "until you add a real key to .env (or the Advanced Config tab)."
         )
 
-    if not Path("ai_providers.json").exists():
+    if not PROVIDERS_FILE.exists():
         issues.append(
             "ai_providers.json is missing. AI answers will be unavailable until "
             "provider credentials are configured."
@@ -108,7 +116,7 @@ def print_config_debug():
     
     # --- DEV_MODE Debugging ---
     raw_dev_mode_os = os.getenv('DEV_MODE', 'Not Set')
-    env_file_vals = dotenv_values(".env")
+    env_file_vals = dotenv_values(str(ENV_FILE))
     dev_mode_in_file = env_file_vals.get('DEV_MODE', 'Not found in .env')
 
     if raw_dev_mode_os != 'Not Set' and raw_dev_mode_os.lower() != str(settings.DEV_MODE).lower():

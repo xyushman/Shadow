@@ -28,8 +28,9 @@ class ProductionConfigTests(unittest.TestCase):
         self.assertFalse(any("DEEPGRAM_API_KEY" in i for i in issues))
 
     def test_missing_providers_file_is_reported(self):
-        with mock.patch.object(config_module, "Path") as path_cls:
-            path_cls.return_value.exists.return_value = False
+        providers_file = mock.Mock()
+        providers_file.exists.return_value = False
+        with mock.patch.object(config_module, "PROVIDERS_FILE", providers_file):
             issues = config_module.config_issues()
         self.assertTrue(any("ai_providers.json" in i for i in issues))
 

@@ -6,6 +6,7 @@ from typing import Dict, Optional
 from fastapi import WebSocket
 
 from .utils import send_json
+from core.config import settings
 from services.llm_service import MultiLLMManager
 from services.stt_service import DeepgramManager
 from services.vision_service import vision_service
@@ -87,11 +88,10 @@ class InterviewSession:
             native_index = payload.get('nativeMicIndex')
             self.state["native_mic_index"] = int(native_index) if native_index is not None else None
 
-            await self.initialize_managers(primary_provider_config, secondary_provider_config, primary_vision_config, secondary_vision_config, onboarding_context)
+            health_results = await self.initialize_managers(primary_provider_config, secondary_provider_config, primary_vision_config, secondary_vision_config, onboarding_context)
             await self._start_native_audio()
             
             current_preset = self.llm_manager.get_current_preset_info()
-            health_results = await self.llm_manager.perform_health_checks()
             await self._send_json("preset_initialized", {
                 "current_preset": current_preset,
                 "available_presets": list(self.llm_manager.presets.keys()),
@@ -287,7 +287,7 @@ class InterviewSession:
         
         self.llm_manager.initialize_candidate_context(onboarding_context)
         vision_service.set_context_manager(self.llm_manager.shared_context)
-        await self.llm_manager.perform_health_checks()
+        health_results = await self.llm_manager.perform_health_checks()
 
         vision_loaded = vision_service.load_vision_providers(
             primary_config=primary_vision_config,
@@ -301,6 +301,7 @@ class InterviewSession:
         await self.stt_manager.start()
         
         self.is_active = True
+        return health_results
 
     async def _answer_question(self, question: str, source: str = "voice"):
         """Streams an answer for a question to the client (shared by voice/text/regenerate)."""
@@ -322,6 +323,16 @@ class InterviewSession:
                 question, stream_callback, response_style=self.state.get("response_mode")
             )
 
+            # Failures carry an `error` key (and may omit `success`). Mark them
+            # explicitly so the UI clears the "Thinking..." bubble instead of
+            # rendering the error string as if it were an answer. A plain
+            # result_info with neither key is a success, as returned by older
+            # callers and by the answer-mode tests.
+            if result_info.get("success") is False or "error" in result_info:
+                result_info["success"] = False
+                result_info["message"] = answer
+                answer = ""
+
             await self._send_json("ai_answer_complete", {
                 "answer": answer,
                 "question": question,
@@ -332,7 +343,14 @@ class InterviewSession:
 
         except Exception as e:
             print(f"❌ CRITICAL: Error answering question for session {self.session_id}: {e}")
-            await self._send_json("error", {"message": "Error processing transcript."})
+            await self._send_json("ai_answer_complete", {
+                "answer": "",
+                "question": question,
+                "source": source,
+                "success": False,
+                "error": "processing_error",
+                "message": "Error processing transcript.",
+            })
 
     async def _process_aggregated_transcript(self):
         """Processes the buffered transcript after a period of silence."""
@@ -424,7 +442,9 @@ class InterviewSession:
             self.silence_timer.cancel()
 
         async def delayed_processing():
-            await asyncio.sleep(1.5)
+            # Deepgram has already waited for the end of speech. Keep only a
+            # short extra window for multiple final segments to be combined.
+            await asyncio.sleep(settings.TRANSCRIPT_SETTLE_MS / 1000.0)
             await self._process_aggregated_transcript()
 
         self.silence_timer = asyncio.create_task(delayed_processing())
