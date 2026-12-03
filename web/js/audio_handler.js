@@ -12,6 +12,9 @@ let audioContext = null;
 let micStream = null;
 let systemStream = null;
 let micGainNode = null;
+// The mute listener is attached once for the app lifetime. Re-registering it on
+// every start (restarting an interview) would stack duplicate callbacks.
+let micMuteListenerAttached = false;
 
 // When the backend can read the mic and WASAPI loopback itself, the browser
 // is never asked for media access: no getUserMedia prompt, no getDisplayMedia
@@ -23,39 +26,50 @@ export function isNativeAudioMode() {
     return nativeMode;
 }
 
+/** True when the browser is already capturing mixed mic + system audio. */
+export function isAudioProcessingRunning() {
+    return !!(audioContext && audioContext.state === 'running');
+}
+
 /**
  * Probes the backend for prompt-free native capture and, when available,
  * fills the mic dropdown from the backend device list instead of calling
  * getUserMedia (which is what triggers the permission prompt).
+ * @param {boolean} [forceBrowser] Skip the native probe and use the browser
+ *   path. Needed when the backend claims native capture but then fails to open
+ *   the devices, because the dropdown then holds native indices, not deviceIds.
  * @returns {Promise<boolean>} True if audio setup can proceed without prompts.
  */
-export async function setupMicrophone() {
+export async function setupMicrophone(forceBrowser = false) {
     const micSelect = document.getElementById('mic-select');
-    try {
-        const probe = await fetch('/api/native-audio').then(r => r.json());
-        if (probe && probe.available) {
-            const list = await fetch('/api/native-audio/devices').then(r => r.json());
-            if (list && Array.isArray(list.devices) && list.devices.length > 0) {
-                nativeMode = true;
-                nativeDevices = list.devices;
-                micSelect.innerHTML = '';
-                list.devices.forEach(device => {
-                    const option = document.createElement('option');
-                    option.value = String(device.index);
-                    option.textContent = device.name;
-                    if (device.index === list.defaultIndex) option.selected = true;
-                    micSelect.appendChild(option);
-                });
-                micSelect.disabled = false;
-                devLog('🎙️ Native audio mode: microphone list supplied by backend (no prompt).');
-                return true;
+    if (!forceBrowser) {
+        try {
+            const probe = await fetch('/api/native-audio').then(r => r.json());
+            if (probe && probe.available) {
+                const list = await fetch('/api/native-audio/devices').then(r => r.json());
+                if (list && Array.isArray(list.devices) && list.devices.length > 0) {
+                    nativeMode = true;
+                    nativeDevices = list.devices;
+                    micSelect.innerHTML = '';
+                    list.devices.forEach(device => {
+                        const option = document.createElement('option');
+                        option.value = String(device.index);
+                        option.textContent = device.name;
+                        if (device.index === list.defaultIndex) option.selected = true;
+                        micSelect.appendChild(option);
+                    });
+                    micSelect.disabled = false;
+                    devLog('🎙️ Native audio mode: microphone list supplied by backend (no prompt).');
+                    return true;
+                }
             }
+        } catch (err) {
+            devLog('Native audio probe failed, falling back to browser capture:', err);
         }
-    } catch (err) {
-        devLog('Native audio probe failed, falling back to browser capture:', err);
     }
 
     nativeMode = false;
+    nativeDevices = [];
     try {
         const stream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
         stream.getTracks().forEach(track => track.stop());
@@ -194,8 +208,11 @@ export async function startAudioProcessing(micId, onAudioData) {
         micGainNode = audioContext.createGain();
         updateMicGainNode(); // Set initial gain based on mute manager state
         
-        // Listen for future changes
-        muteManager.on('microphoneMuteChange', updateMicGainNode);
+        // Listen for future changes (attached once; the node is looked up live)
+        if (!micMuteListenerAttached) {
+            muteManager.on('microphoneMuteChange', updateMicGainNode);
+            micMuteListenerAttached = true;
+        }
         
         // Connect mic through gain node for mute control
         micSource.connect(micGainNode);

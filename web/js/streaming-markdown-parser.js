@@ -113,9 +113,12 @@ export class StreamingMarkdownParser {
                 }
             });
             
-            // Update state
+            // Update state. `_lastBoundary` is the raw-buffer offset before
+            // thinking tags were stripped; using the filtered length here would
+            // make the next pending slice start inside a removed tag and leak
+            // fragments into the rendered text.
             this.lastProcessedContent = processableContent;
-            this.processedLength = processableContent.length;
+            this.processedLength = this._lastBoundary ?? processableContent.length;
             this.lastRenderedHTML = renderedHTML;
             
             return this.getIncrementalHTML();
@@ -165,8 +168,11 @@ export class StreamingMarkdownParser {
             content = content.substring(0, Math.min(...cutPoints));
         }
         
-        // Filter thinking content AFTER determining safe content boundaries
+        // Filter thinking content AFTER determining safe content boundaries.
+        // Keep the pre-filter offset so callers can slice the raw buffer.
+        const boundary = content.length;
         content = this.filterThinkingContent(content);
+        this._lastBoundary = boundary;
         
         return content;
     }
