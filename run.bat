@@ -22,7 +22,7 @@ echo [1/5] Checking Python installation...
 python --version >nul 2>&1
 if errorlevel 1 (
     echo ERROR: Python is not installed or not in PATH!
-    echo Please install Python 3.8+ from https://python.org
+    echo Please install Python 3.9+ from https://python.org
     echo Make sure to check "Add Python to PATH" during installation
     exit /b 1
 )
@@ -30,6 +30,12 @@ if errorlevel 1 (
 :: Get Python version for display
 for /f "tokens=2" %%i in ('python --version 2^>^&1') do set PYTHON_VERSION=%%i
 echo    Found Python %PYTHON_VERSION%
+python -c "import sys; raise SystemExit(0 if sys.version_info >= (3, 9) else 1)" >nul 2>&1
+if errorlevel 1 (
+    echo ERROR: Python 3.9 or newer is required.
+    echo Please upgrade Python from https://python.org
+    exit /b 1
+)
 echo.
 
 :: Check if virtual environment exists

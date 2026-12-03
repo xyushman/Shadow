@@ -611,13 +611,13 @@ def open_app_when_ready(window) -> None:
         try:
             window.load_url(app_url())
         except Exception as e:  # WebViewException if the window never showed
-            print(f"❌ Couldn't load Aura into the window: {e}")
+            print(f"❌ Couldn't load Nyx into the window: {e}")
         return
 
     if window_closed():
         return
     # Stay on the splash and say so there too: silent_run.vbs hides the terminal
-    print("❌ Aura's local server didn't start (see the error above), so the window can't load the app")
+    print("❌ Nyx's local server didn't start (see the error above), so the window can't load the app")
     try:
         window.evaluate_js("window.showStartupError && window.showStartupError()")
     except Exception:
