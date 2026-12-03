@@ -12,6 +12,8 @@ import numpy as np
 
 from api.session_manager import InterviewSession
 from services.audio_capture import NativeAudioCapture
+from services.audio_capture import MAX_BUFFER_SAMPLES
+from services.stt_service import DeepgramManager
 
 
 class AudioMixerTests(unittest.TestCase):
@@ -40,6 +42,26 @@ class AudioMixerTests(unittest.TestCase):
         out = cap._pop(buf, 480)
         self.assertEqual(out.size, 100)
         self.assertEqual(buf, [])
+
+    def test_pop_drops_audio_that_is_too_far_behind(self):
+        cap = self._capture()
+        buf = [np.ones(20000, dtype=np.float32) for _ in range(5)]
+
+        out = cap._pop(buf, 480)
+
+        self.assertEqual(out.size, 480)
+        total = sum(chunk.size for chunk in buf)
+        self.assertLessEqual(total, MAX_BUFFER_SAMPLES)
+
+    def test_single_oversized_chunk_is_trimmed(self):
+        cap = self._capture()
+        buf = [np.arange(MAX_BUFFER_SAMPLES * 2, dtype=np.float32)]
+
+        cap._pop(buf, 480)
+
+        self.assertEqual(sum(chunk.size for chunk in buf), MAX_BUFFER_SAMPLES)
+        # The newest samples are kept, not the stale ones.
+        self.assertEqual(int(buf[0][-1]), MAX_BUFFER_SAMPLES * 2 - 1)
 
 
 class TranscriptRoleTests(unittest.IsolatedAsyncioTestCase):
@@ -81,6 +103,44 @@ class TranscriptRoleTests(unittest.IsolatedAsyncioTestCase):
         })
 
         self.assertEqual(session.transcript_buffer, "")
+
+
+class DeepgramReconnectTests(unittest.IsolatedAsyncioTestCase):
+    def _manager(self):
+        mgr = DeepgramManager.__new__(DeepgramManager)
+        mgr.stop_event = asyncio.Event()
+        mgr.is_connected = False
+        mgr.dg_connection = None
+        mgr.deepgram = None
+        mgr._reconnect_attempts = 0
+        mgr._max_reconnect_attempts = 5
+        mgr._reconnect_base_delay = 1.0
+        mgr._reconnect_task = None
+        mgr._reconnecting = False
+        return mgr
+
+    async def test_error_and_close_share_one_reconnect_loop(self):
+        mgr = self._manager()
+
+        await mgr.on_error(error="socket died")
+        await mgr.on_close()
+
+        task = mgr._reconnect_task
+        self.assertIsNotNone(task)
+        self.assertFalse(task.done())
+
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await task
+
+    async def test_no_reconnect_after_deliberate_finish(self):
+        mgr = self._manager()
+        mgr.stop_event.set()
+
+        await mgr.on_error(error="boom")
+        await mgr.on_close()
+
+        self.assertIsNone(mgr._reconnect_task)
 
 
 if __name__ == "__main__":

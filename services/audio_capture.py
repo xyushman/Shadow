@@ -30,6 +30,10 @@ TARGET_RATE = 48000
 BATCH_SAMPLES = 1024
 MIX_GAIN = 0.7
 TICK_SECONDS = 0.01
+# Live audio is worthless once it is late. Cap each source at one second so a
+# stalled consumer or a drifting device clock can never grow memory or add
+# permanent answer latency.
+MAX_BUFFER_SAMPLES = TARGET_RATE
 ZERO = np.zeros(0, dtype=np.float32)
 
 
@@ -256,7 +260,22 @@ class NativeAudioCapture:
                     buf.pop(0)
                 else:
                     buf[0] = chunk[take:]
+            self._drop_stale(buf)
             return out
+
+    @staticmethod
+    def _drop_stale(buf):
+        """Discard the oldest audio so a lagging consumer cannot fall behind.
+
+        Called with ``self._lock`` held. Without this a device whose clock runs
+        slightly fast, or a paused event loop, makes the buffer grow forever:
+        memory climbs and every answer is transcribed later than it was spoken.
+        """
+        total = sum(chunk.size for chunk in buf)
+        while total > MAX_BUFFER_SAMPLES and len(buf) > 1:
+            total -= buf.pop(0).size
+        if total > MAX_BUFFER_SAMPLES and buf:
+            buf[0] = buf[0][-MAX_BUFFER_SAMPLES:]
 
     def _mixer_loop(self):
         rate = int(TICK_SECONDS * TARGET_RATE)
