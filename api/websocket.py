@@ -56,7 +56,12 @@ async def websocket_endpoint(websocket: WebSocket, session_id: Optional[str] = Q
 
     except WebSocketDisconnect:
         print(f"🔌 WebSocket disconnected from session: {session.session_id}")
-        session.websocket = None
+        # A reconnect may already have attached a newer socket. Only clear the
+        # reference this loop owns, otherwise the stale disconnect would silence
+        # the fresh connection.
+        if session.websocket is websocket:
+            session.websocket = None
     except Exception as e:
         print(f"❌ Unhandled WebSocket error in session {session.session_id}: {e}")
-        session.websocket = None
+        if session.websocket is websocket:
+            session.websocket = None
