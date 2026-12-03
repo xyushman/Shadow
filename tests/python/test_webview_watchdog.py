@@ -149,7 +149,7 @@ class ErrorCollectorTests(unittest.TestCase):
         # Records reach the collector the way pywebview's do: through a logger,
         # which is where the handler's ERROR level is enforced
         self.collector = watchdog.PywebviewErrorCollector()
-        self.logger = logging.getLogger(f"aura-test.{self.id()}")
+        self.logger = logging.getLogger(f"nyx-test.{self.id()}")
         self.logger.propagate = False
         self.logger.setLevel(logging.DEBUG)
         self.logger.addHandler(self.collector)
@@ -178,7 +178,7 @@ class ErrorCollectorTests(unittest.TestCase):
         self.assertEqual(self.collector.reasons, [])
 
     def test_ignores_errors_that_are_not_about_webview2(self):
-        # pywebview logs exceptions from any event handler, Aura's own included
+        # pywebview logs exceptions from any event handler, Nyx's own included
         self.logger.error("'NoneType' object has no attribute 'set_window_handle'")
 
         self.assertEqual(self.collector.reasons, [])

@@ -43,6 +43,15 @@ class SplashTests(unittest.TestCase):
         self.assertNotIn("__BACKGROUND__", splash.SPLASH_HTML)
         self.assertNotIn("__LOGO__", splash.SPLASH_HTML)
 
+    def test_stays_monochrome(self):
+        # The UI is deliberately black/white/grey; no chromatic accents.
+        for token in ("#6366f1", "#a78bfa", "#2dd4bf", "#818cf8", "139, 92, 246"):
+            self.assertNotIn(token, splash.SPLASH_HTML.lower())
+
+    def test_failure_message_uses_the_product_name(self):
+        self.assertIn("Nyx couldn't start", splash.SPLASH_HTML)
+        self.assertNotIn("Aura", splash.SPLASH_HTML)
+
 
 if __name__ == "__main__":
     unittest.main()

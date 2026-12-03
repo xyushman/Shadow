@@ -1,10 +1,10 @@
-"""The startup splash the Aura window shows while the server boots.
+"""The startup splash the Nyx window shows while the server boots.
 
 WebView2 can paint this the moment it is ready, because it is inline HTML with
 no network or server requests (the logo is embedded). main.py then swaps in the
 real UI as soon as the server answers. The colours and wordmark match the
-onboarding screen (--bg-primary and .brand-logo in web/css/main.css), so the
-swap is seamless.
+monochrome onboarding screen (--bg-primary and .brand-logo in
+web/css/main.css), so the swap is seamless.
 """
 import base64
 from pathlib import Path
@@ -13,7 +13,7 @@ from pathlib import Path
 # flashes white before WebView2 paints its first frame.
 WINDOW_BACKGROUND = "#050505"
 
-LOGO_PATH = Path(__file__).resolve().parent.parent / "web" / "img" / "aura-logo.png"
+LOGO_PATH = Path(__file__).resolve().parent.parent / "web" / "img" / "nyx-logo.png"
 
 
 def _logo_markup() -> str:
@@ -41,8 +41,8 @@ _TEMPLATE = """<!DOCTYPE html>
     place-items: center;
     background: __BACKGROUND__;
     background-image:
-      radial-gradient(ellipse at 20% 0%, rgba(99, 102, 241, 0.08) 0%, transparent 50%),
-      radial-gradient(ellipse at 80% 100%, rgba(139, 92, 246, 0.06) 0%, transparent 50%);
+      radial-gradient(ellipse at 20% 0%, rgba(255, 255, 255, 0.05) 0%, transparent 50%),
+      radial-gradient(ellipse at 80% 100%, rgba(255, 255, 255, 0.035) 0%, transparent 50%);
     font-family: 'Segoe UI', -apple-system, BlinkMacSystemFont, Roboto, sans-serif;
     user-select: none;
   }
@@ -65,13 +65,14 @@ _TEMPLATE = """<!DOCTYPE html>
     position: absolute;
     inset: -30px;
     border-radius: 50%;
-    background: radial-gradient(circle, rgba(139, 92, 246, 0.30) 0%, rgba(45, 212, 191, 0.08) 45%, transparent 70%);
+    background: radial-gradient(circle, rgba(255, 255, 255, 0.18) 0%, rgba(255, 255, 255, 0.05) 45%, transparent 70%);
     animation: glow 2.8s ease-in-out infinite;
   }
   .mark {
     position: relative;
     width: 100%;
     height: 100%;
+    filter: grayscale(1);
     animation: float 2.8s ease-in-out infinite;
   }
   .logo {
@@ -80,7 +81,7 @@ _TEMPLATE = """<!DOCTYPE html>
     letter-spacing: 0.18em;
     padding-left: 0.18em; /* letter-spacing trails the last letter; keep it centred */
     line-height: 1.2;
-    background: linear-gradient(110deg, #6366f1 0%, #a78bfa 35%, #e0dbff 50%, #a78bfa 65%, #818cf8 100%);
+    background: linear-gradient(110deg, #8f8f8f 0%, #dcdcdc 35%, #ffffff 50%, #dcdcdc 65%, #b8b8b8 100%);
     background-size: 250% 100%;
     -webkit-background-clip: text;
     background-clip: text;
@@ -94,7 +95,7 @@ _TEMPLATE = """<!DOCTYPE html>
     font-weight: 500;
     letter-spacing: 0.18em;
     text-transform: uppercase;
-    color: rgba(229, 229, 240, 0.5);
+    color: rgba(245, 245, 245, 0.5);
   }
   .track {
     position: relative;
@@ -103,7 +104,7 @@ _TEMPLATE = """<!DOCTYPE html>
     margin-top: 24px;
     border-radius: 2px;
     overflow: hidden;
-    background: rgba(129, 140, 248, 0.14);
+    background: rgba(255, 255, 255, 0.14);
   }
   .track::after {
     content: "";
@@ -111,7 +112,7 @@ _TEMPLATE = """<!DOCTYPE html>
     inset: 0;
     width: 40%;
     border-radius: inherit;
-    background: linear-gradient(90deg, transparent, #a78bfa, #2dd4bf, transparent);
+    background: linear-gradient(90deg, transparent, #f5f5f5, #8f8f8f, transparent);
     animation: sweep 1.25s ease-in-out infinite;
   }
   .status {
@@ -120,7 +121,7 @@ _TEMPLATE = """<!DOCTYPE html>
     font-size: 13px;
     line-height: 1.5;
     text-align: center;
-    color: #fca5a5;
+    color: #dcdcdc;
   }
   /* Set by showStartupError(): stop the "loading" motion, show the message */
   .failed .logo, .failed .mark, .failed .mark-wrap::before { animation: none; }
@@ -162,7 +163,7 @@ _TEMPLATE = """<!DOCTYPE html>
     window.showStartupError = function () {
       document.body.classList.add('failed');
       var status = document.getElementById('status');
-      status.textContent = "Aura couldn't start. The terminal shows why (launch with run.bat to see it).";
+      status.textContent = "Nyx couldn't start. The terminal shows why (launch with run.bat to see it).";
       status.hidden = false;
     };
   </script>
