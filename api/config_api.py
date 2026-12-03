@@ -235,7 +235,7 @@ async def verify_ai_provider(request: ProviderVerifyRequest):
             file_content = await f.read()
             providers = orjson.loads(file_content)
         
-        provider_config = next((p for p in providers if p["name"] == request.name), None)
+        provider_config = next((p for p in providers if p.get("name") == request.name), None)
 
         if not provider_config:
             raise HTTPException(status_code=404, detail=f"Provider '{request.name}' not found.")
@@ -259,6 +259,8 @@ async def verify_ai_provider(request: ProviderVerifyRequest):
         
         return {"success": False}
 
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to verify provider: {e}")
 
@@ -273,7 +275,7 @@ async def verify_vision_ai_provider(request: ProviderVerifyRequest):
             file_content = await f.read()
             providers = orjson.loads(file_content)
         
-        provider_config = next((p for p in providers if p["name"] == request.name), None)
+        provider_config = next((p for p in providers if p.get("name") == request.name), None)
 
         if not provider_config:
             raise HTTPException(status_code=404, detail=f"Provider '{request.name}' not found.")
@@ -316,6 +318,8 @@ async def verify_vision_ai_provider(request: ProviderVerifyRequest):
         
         return {"success": False}
 
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Failed to verify vision provider: {e}")
 

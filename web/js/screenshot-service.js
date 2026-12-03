@@ -1,6 +1,8 @@
 // Screenshot Service for Vision AI Processing
 // Handles screen capture, queue management, and vision model integration
 
+import { shouldKeepScreenshotQueue } from './vision-queue.js';
+
 // Longest edge a capture is allowed to keep, in pixels. Chosen so that 1080p
 // and 1440p displays are never touched and only larger or multi-monitor
 // captures are scaled down. Raise it if you work on a 4K display and find
@@ -525,7 +527,7 @@ class ScreenshotService {
 
             // On timeout keep the screenshots so the user can retry instead of
             // losing them. Successful/failed analyses are consumed.
-            if (!result.keepQueue) {
+            if (!shouldKeepScreenshotQueue(result)) {
                 this.clearQueue(true);
             }
             
