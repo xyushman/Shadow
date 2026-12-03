@@ -135,7 +135,9 @@ class GlobalCommandMonitor:
                                 command_data = orjson.loads(file_content)
                             
                             # Process the command
-                            if self._process_command(command_data):
+                            # evaluate_js blocks until the UI thread answers;
+                            # keep it off the event loop that serves the app.
+                            if await asyncio.to_thread(self._process_command, command_data):
                                 # Clean up the command file after successful processing
                                 try:
                                     os.remove(self.command_file)
@@ -259,9 +261,6 @@ class GlobalCommandMonitor:
             # Use webview's evaluate_js to run the command
             if hasattr(webview, 'windows') and webview.windows:
                 window = webview.windows[0]  # Get the first (main) window
-                
-                # Add a small delay to ensure the page is loaded
-                time.sleep(0.1)
                 
                 # Try to execute with error handling
                 try:

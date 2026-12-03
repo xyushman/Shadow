@@ -49,6 +49,11 @@ class DeepgramManager:
         self._reconnect_attempts = 0
         self._max_reconnect_attempts = 5
         self._reconnect_base_delay = 1.0  # seconds
+        # Only one reconnect loop may run. Deepgram can emit several errors and
+        # then a close for the same failure; without this guard each event
+        # spawned its own reconnect and every retry added another live socket.
+        self._reconnect_task = None
+        self._reconnecting = False
         
         # No buffering - process final results immediately for faster response
         
@@ -195,8 +200,8 @@ class DeepgramManager:
             diarize=True,   # Per-word speaker labels so Q/A attribution isn't guessed
             punctuate=True,
             # Critical speech detection parameters
-            utterance_end_ms=1000,    # Wait 1.2 seconds after speech ends to finalize
-            endpointing=600,          # Wait 0.8 seconds of silence before endpoint detection
+            utterance_end_ms=1000,    # Wait 1.0 s after speech ends to finalize
+            endpointing=600,          # Wait 0.6 s of silence before endpoint detection
             # Additional settings
             vad_events=True,          # Enable VAD for better pause handling
             interim_results=True,     # Enable interim results for real-time feedback
@@ -213,31 +218,59 @@ class DeepgramManager:
             self.is_connected = True
             self._reconnect_attempts = 0  # Reset on successful connect
             print("✅ Deepgram connection started successfully")
+            return True
         except Exception as e:
+            self.is_connected = False
             print(f"❌ ERROR: Could not start Deepgram connection: {e}")
+            if not self._reconnecting:
+                self._schedule_reconnect()
+            return False
+
+    def _schedule_reconnect(self):
+        """Schedules the single reconnect loop, if one is not already running."""
+        if self.stop_event.is_set() or self._reconnecting:
+            return
+        if self._reconnect_task is not None and not self._reconnect_task.done():
+            return
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            # No loop (interpreted call from a plain thread): nothing to retry on.
+            return
+        self._reconnect_task = loop.create_task(self._reconnect())
 
     async def _reconnect(self):
-        """Attempt to reconnect to Deepgram with exponential backoff."""
-        if self.stop_event.is_set():
-            return
-        if self._reconnect_attempts >= self._max_reconnect_attempts:
-            print(f"❌ Deepgram: max reconnect attempts ({self._max_reconnect_attempts}) reached, giving up")
-            return
-
-        self._reconnect_attempts += 1
-        delay = self._reconnect_base_delay * (2 ** (self._reconnect_attempts - 1))
-        print(f"🔄 Deepgram reconnect attempt {self._reconnect_attempts}/{self._max_reconnect_attempts} in {delay:.1f}s...")
-        await asyncio.sleep(delay)
-
-        if self.stop_event.is_set():
-            return
-
+        """Reconnects to Deepgram with exponential backoff until it succeeds."""
+        self._reconnecting = True
         try:
-            await self.start()
-            print(f"✅ Deepgram reconnected after {self._reconnect_attempts} attempt(s)")
-        except Exception as e:
-            print(f"❌ Deepgram reconnect failed: {e}")
-            asyncio.create_task(self._reconnect())
+            while (not self.stop_event.is_set()
+                   and self._reconnect_attempts < self._max_reconnect_attempts):
+                self._reconnect_attempts += 1
+                delay = self._reconnect_base_delay * (2 ** (self._reconnect_attempts - 1))
+                print(f"🔄 Deepgram reconnect attempt {self._reconnect_attempts}/{self._max_reconnect_attempts} in {delay:.1f}s...")
+                await asyncio.sleep(delay)
+
+                if self.stop_event.is_set():
+                    return
+
+                # Drop the failed socket before opening a new one so a half-dead
+                # connection cannot keep consuming audio in parallel.
+                old = self.dg_connection
+                if old is not None:
+                    try:
+                        await old.finish()
+                    except Exception:
+                        pass
+
+                if await self.start():
+                    print(f"✅ Deepgram reconnected after {self._reconnect_attempts} attempt(s)")
+                    return
+
+            if not self.stop_event.is_set():
+                print(f"❌ Deepgram: max reconnect attempts ({self._max_reconnect_attempts}) reached, giving up")
+        finally:
+            self._reconnecting = False
+            self._reconnect_task = None
 
     async def on_open(self, *args, **kwargs):
         print("🔗 Deepgram connection opened")
@@ -327,7 +360,7 @@ class DeepgramManager:
         print(f"❌ Deepgram error: {error}")
         self.is_connected = False
         # Trigger auto-reconnect on error
-        asyncio.create_task(self._reconnect())
+        self._schedule_reconnect()
 
     async def on_close(self, *args, **kwargs):
         print("🔌 Deepgram connection closed")
@@ -335,7 +368,7 @@ class DeepgramManager:
         # Auto-reconnect if we didn't intentionally close
         if not self.stop_event.is_set():
             print("⚠️ Unexpected Deepgram close, attempting reconnect...")
-            asyncio.create_task(self._reconnect())
+            self._schedule_reconnect()
 
     async def send_audio(self, audio_chunk, source='unknown'):
         """Sends an audio chunk to Deepgram."""
@@ -346,6 +379,11 @@ class DeepgramManager:
         """Signals the connection to close and finishes it."""
         print("🛑 Closing Deepgram connection...")
         self.stop_event.set()
+        task = self._reconnect_task
+        if task is not None and not task.done():
+            task.cancel()
+        self._reconnect_task = None
+        self.is_connected = False
         
         if self.dg_connection:
             await self.dg_connection.finish()

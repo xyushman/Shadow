@@ -190,7 +190,7 @@ h1 {
 .brand-mark {
     width: 36px;
     height: 36px;
-    filter: drop-shadow(0 2px 10px rgba(139, 92, 246, 0.35));
+    filter: grayscale(1) drop-shadow(0 2px 10px rgba(255, 255, 255, 0.18));
 }
 
 .brand-logo {

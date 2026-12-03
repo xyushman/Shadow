@@ -6,7 +6,8 @@ import {
     setupMicrophone,
     startAudioProcessing,
     stopAudioProcessing,
-    isNativeAudioMode
+    isNativeAudioMode,
+    isAudioProcessingRunning
 } from './audio_handler.js';
 import muteManager from './mute-manager.js';
 import { autofillForTesting } from './dev.js';
@@ -179,8 +180,12 @@ async function startInterview() {
     // Held so the backend's native_audio_status reply can start the browser
     // path if native capture turns out to be unavailable at interview start.
     window.__startBrowserAudioFallback = async () => {
-        const ok = await startAudioProcessing(micSelect.value, onAudioData);
-        return ok;
+        if (isAudioProcessingRunning()) return true;
+        // The dropdown currently holds native device indices (or was never
+        // filled), so refresh it with real browser deviceIds before capture.
+        const ready = await setupMicrophone(true);
+        if (!ready) return false;
+        return startAudioProcessing(micSelect.value, onAudioData);
     };
 
     const processingStarted = await startAudioProcessing(micSelect.value, onAudioData);
