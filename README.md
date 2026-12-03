@@ -10,7 +10,7 @@ The primary target is **Windows 10/11**. A macOS port is in progress on the
 [`macos`](https://github.com/xyushman/Shadow/tree/macos) branch.
 
 [![Windows 10/11](https://img.shields.io/badge/Windows-10%2F11-0078D6?style=flat&logo=windows&logoColor=white)](#requirements)
-[![Python 3.8+](https://img.shields.io/badge/Python-3.8+-3776AB?style=flat&logo=python&logoColor=white)](https://python.org)
+[![Python 3.9+](https://img.shields.io/badge/Python-3.9+-3776AB?style=flat&logo=python&logoColor=white)](https://python.org)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](#license)
 
 ## Features
@@ -45,7 +45,7 @@ The primary target is **Windows 10/11**. A macOS port is in progress on the
 | Requirement | Details |
 |---|---|
 | Operating system | Windows 10 or 11 (fully supported). macOS is a work-in-progress port on the [`macos`](https://github.com/xyushman/Shadow/tree/macos) branch. |
-| Python | 3.8 or newer. On Windows, enable **Add Python to PATH** during installation. |
+| Python | 3.9 or newer. On Windows, enable **Add Python to PATH** during installation. |
 | Microphone | Any input device (built-in, headset, or USB). |
 | Internet | Required for speech-to-text and LLM provider calls. |
 | API keys | Deepgram plus at least one LLM provider. All free. |
@@ -297,7 +297,7 @@ sc delete hideprocess
 
 | Layer | Technology |
 |---|---|
-| Runtime | Python 3.8+, asyncio |
+| Runtime | Python 3.9+, asyncio |
 | Web framework | FastAPI + Uvicorn |
 | Desktop shell | pywebview |
 | Speech-to-text | Deepgram SDK v3 |
@@ -395,7 +395,7 @@ providers automatically.
 **App will not start**
 
 1. Use `run.bat`, which handles the virtual environment and dependencies.
-2. Verify Python 3.8+ is installed and on `PATH`.
+2. Verify Python 3.9+ is installed and on `PATH`.
 3. Recreate the environment: remove `venv`, then `python -m venv venv`.
 4. Run `pip install -r requirements.txt` manually.
 5. For the `.exe`, check `nyx.log` next to the executable (or rebuild with

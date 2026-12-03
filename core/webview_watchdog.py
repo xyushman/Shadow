@@ -1,11 +1,11 @@
-"""Spot the Aura window staying blank and say why (issue #10).
+"""Spot the Nyx window staying blank and say why (issue #10).
 
 On Windows, pywebview renders the UI in Microsoft Edge WebView2. When WebView2
 fails to start, pywebview logs a single error line and leaves an empty white
 window behind. The FastAPI server keeps running, so the app looks hung, and
 that one line scrolls away under the hotkey list printed right after it.
 With no WebView2 runtime at all, pywebview quietly falls back to the old
-Internet Explorer engine, which can't run Aura's UI.
+Internet Explorer engine, which can't run Nyx's UI.
 
 This watches the window and, when either happens, prints what went wrong and
 how to fix it.
@@ -39,7 +39,7 @@ def _is_dotnet_stack_line(line: str) -> bool:
 class PywebviewErrorCollector(logging.Handler):
     """Keeps the WebView2 errors pywebview logs, minus the .NET stack trace.
 
-    pywebview also logs exceptions from any event handler (Aura's own included)
+    pywebview also logs exceptions from any event handler (Nyx's own included)
     on this logger, so anything not about WebView2 is left out.
     """
 
@@ -60,7 +60,7 @@ class PywebviewErrorCollector(logging.Handler):
 
 def _browser_fallback(url: str) -> List[str]:
     return [
-        f"   Aura itself is running. Until then you can open {url} in a browser,",
+        f"   Nyx itself is running. Until then you can open {url} in a browser,",
         "   but a browser tab is NOT hidden from screen sharing.",
         "",
     ]
@@ -69,19 +69,19 @@ def _browser_fallback(url: str) -> List[str]:
 def explain_blank_window(url: str, reasons: Sequence[str], timeout_s: float) -> str:
     """The console message for a window that never loaded."""
     if reasons:
-        details = ["   WebView2 (the Edge engine the Aura window runs on) failed to start:"]
+        details = ["   WebView2 (the Edge engine the Nyx window runs on) failed to start:"]
         details += [f"     {reason}" for reason in reasons]
-        details += ["   Fix: install or repair the Microsoft Edge WebView2 Runtime, then restart Aura:"]
+        details += ["   Fix: install or repair the Microsoft Edge WebView2 Runtime, then restart Nyx:"]
     else:
         details = [
-            "   WebView2 (the Edge engine the Aura window runs on) didn't report an error, it just",
+            "   WebView2 (the Edge engine the Nyx window runs on) didn't report an error, it just",
             "   never finished starting. Antivirus or a damaged WebView2 install can do this.",
-            "   Fix: repair the Microsoft Edge WebView2 Runtime, then restart Aura:",
+            "   Fix: repair the Microsoft Edge WebView2 Runtime, then restart Nyx:",
         ]
 
     return "\n".join([
         "",
-        f"⚠️ The Aura window still hasn't loaded after {timeout_s:.0f}s, so it's probably blank.",
+        f"⚠️ The Nyx window still hasn't loaded after {timeout_s:.0f}s, so it's probably blank.",
         *details,
         f"     {WEBVIEW2_DOWNLOAD_URL}",
         *_browser_fallback(url),
@@ -96,10 +96,10 @@ def explain_legacy_renderer(url: str) -> str:
     """
     return "\n".join([
         "",
-        "⚠️ The Aura window is running on the old Internet Explorer engine instead of",
+        "⚠️ The Nyx window is running on the old Internet Explorer engine instead of",
         "   Microsoft Edge WebView2, so it won't work properly. Usually that means the",
         "   WebView2 Runtime isn't installed (it also happens if PYWEBVIEW_GUI=mshtml is set).",
-        "   Fix: install the WebView2 Runtime, then restart Aura:",
+        "   Fix: install the WebView2 Runtime, then restart Nyx:",
         f"     {WEBVIEW2_DOWNLOAD_URL}",
         *_browser_fallback(url),
     ])
@@ -125,7 +125,7 @@ def watch_page_load(
 
     report(explain_blank_window(url, reasons(), timeout_s))
     if loaded.wait(late_wait_s):
-        report("✅ The Aura window loaded after all, ignore the warning above.")
+        report("✅ The Nyx window loaded after all, ignore the warning above.")
     return False
 
 
@@ -174,6 +174,6 @@ def start_page_load_watchdog(
             logger.removeHandler(collector)
 
     window.events.initialized += remember_renderer
-    thread = threading.Thread(target=run, name="aura-page-load-watchdog", daemon=True)
+    thread = threading.Thread(target=run, name="nyx-page-load-watchdog", daemon=True)
     thread.start()
     return thread
