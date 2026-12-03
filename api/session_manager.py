@@ -46,6 +46,9 @@ class InterviewSession:
         # voice to the interviewer and the second to the candidate so both the
         # UI and the answer logic agree on who said what.
         self._speaker_roles: Dict[int, str] = {}
+        # One answer at a time. Two overlapping streams would interleave chunks
+        # in the UI and make both answers look broken.
+        self._answer_lock = asyncio.Lock()
 
     def _touch(self):
         """Update last activity time."""
@@ -313,44 +316,48 @@ class InterviewSession:
 
         self.last_question = question
 
-        try:
-            await self._send_json("ai_processing_started", {"question": question, "source": source})
+        if self._answer_lock.locked():
+            print(f"⏳ Session {self.session_id}: waiting for the previous answer to finish")
 
-            async def stream_callback(chunk: str, chunk_type: str):
-                return await self._send_json("ai_answer_chunk", {"chunk": chunk, "chunk_type": chunk_type})
+        async with self._answer_lock:
+            try:
+                await self._send_json("ai_processing_started", {"question": question, "source": source})
 
-            answer, result_info = await self.llm_manager.get_ai_answer(
-                question, stream_callback, response_style=self.state.get("response_mode")
-            )
+                async def stream_callback(chunk: str, chunk_type: str):
+                    return await self._send_json("ai_answer_chunk", {"chunk": chunk, "chunk_type": chunk_type})
 
-            # Failures carry an `error` key (and may omit `success`). Mark them
-            # explicitly so the UI clears the "Thinking..." bubble instead of
-            # rendering the error string as if it were an answer. A plain
-            # result_info with neither key is a success, as returned by older
-            # callers and by the answer-mode tests.
-            if result_info.get("success") is False or "error" in result_info:
-                result_info["success"] = False
-                result_info["message"] = answer
-                answer = ""
+                answer, result_info = await self.llm_manager.get_ai_answer(
+                    question, stream_callback, response_style=self.state.get("response_mode")
+                )
 
-            await self._send_json("ai_answer_complete", {
-                "answer": answer,
-                "question": question,
-                "source": source,
-                **result_info,
-            })
-            print(f"🤖 AI STREAMING COMPLETE for session {self.session_id} (source={source})")
+                # Failures carry an `error` key (and may omit `success`). Mark them
+                # explicitly so the UI clears the "Thinking..." bubble instead of
+                # rendering the error string as if it were an answer. A plain
+                # result_info with neither key is a success, as returned by older
+                # callers and by the answer-mode tests.
+                if result_info.get("success") is False or "error" in result_info:
+                    result_info["success"] = False
+                    result_info["message"] = answer
+                    answer = ""
 
-        except Exception as e:
-            print(f"❌ CRITICAL: Error answering question for session {self.session_id}: {e}")
-            await self._send_json("ai_answer_complete", {
-                "answer": "",
-                "question": question,
-                "source": source,
-                "success": False,
-                "error": "processing_error",
-                "message": "Error processing transcript.",
-            })
+                await self._send_json("ai_answer_complete", {
+                    "answer": answer,
+                    "question": question,
+                    "source": source,
+                    **result_info,
+                })
+                print(f"🤖 AI STREAMING COMPLETE for session {self.session_id} (source={source})")
+
+            except Exception as e:
+                print(f"❌ CRITICAL: Error answering question for session {self.session_id}: {e}")
+                await self._send_json("ai_answer_complete", {
+                    "answer": "",
+                    "question": question,
+                    "source": source,
+                    "success": False,
+                    "error": "processing_error",
+                    "message": "Error processing transcript.",
+                })
 
     async def _process_aggregated_transcript(self):
         """Processes the buffered transcript after a period of silence."""

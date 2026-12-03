@@ -75,6 +75,37 @@ class AnswerFailureTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("unavailable", complete[0]["message"])
         self.assertEqual(complete[0]["source"], "text")
 
+    async def test_answers_are_serialized(self):
+        session, _ = self.make_session()
+        started = asyncio.Event()
+        release = asyncio.Event()
+        order = []
+        active = 0
+        peak = 0
+
+        async def answer(question, *args, **kwargs):
+            nonlocal active, peak
+            active += 1
+            peak = max(peak, active)
+            order.append(question)
+            if question == "first":
+                started.set()
+                await release.wait()
+            active -= 1
+            return f"answer to {question}", {"success": True}
+
+        session.llm_manager.get_ai_answer = answer
+        first = asyncio.create_task(session._answer_question("first", source="text"))
+        await started.wait()
+        second = asyncio.create_task(session._answer_question("second", source="text"))
+        await asyncio.sleep(0)
+        self.assertEqual(order, ["first"], "second answer started before the first finished")
+
+        release.set()
+        await asyncio.gather(first, second)
+        self.assertEqual(peak, 1)
+        self.assertEqual(order, ["first", "second"])
+
     async def test_exception_clears_the_pending_answer(self):
         session, sent = self.make_session()
 
