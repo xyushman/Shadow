@@ -1141,7 +1141,8 @@ class LiveInterviewUI {
                 this.addResponseActions(this.currentStreamingElement, {
                     question: metadata.question || this.currentQuestion,
                     answer: this.lastAIResponse,
-                    model: metadata.preset?.model || '',
+                    model: (metadata.preset_used && metadata.preset_used.model)
+                        || (metadata.preset && metadata.preset.model) || '',
                     source: metadata.source || 'voice'
                 });
             }
