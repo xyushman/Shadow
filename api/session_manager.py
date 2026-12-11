@@ -1,8 +1,9 @@
 import uuid
 import asyncio
 import base64
+import re
 import time
-from typing import Dict, Optional
+from typing import Any, Dict, Optional
 from fastapi import WebSocket
 
 from .utils import send_json
@@ -25,16 +26,19 @@ class InterviewSession:
         self.llm_manager: Optional[MultiLLMManager] = None
         self.stt_manager: Optional[DeepgramManager] = None
         self.is_active: bool = False
-        self.state: Dict[str, any] = {
+        self.state: Dict[str, Any] = {
             "is_muted": False,
             "process_all_speakers": True,
             "is_universally_muted": False,
-            "response_mode": "detailed",
+            "response_mode": "concise",
             "answer_mode": "automatic",
             "auto_mode_enabled": True,
         }
         self.transcript_buffer: str = ""
         self.last_question: str = ""
+        self._last_final_role: Optional[str] = None
+        self._last_answered: tuple = ("", 0.0)
+        self._utterance_seq: int = 0
         self.silence_timer: Optional[asyncio.Task] = None
         self.last_activity_time: float = time.time()
         # Native (prompt-free) audio capture. Active only when the backend can
@@ -65,7 +69,11 @@ class InterviewSession:
         from services.stt_service import verify_deepgram_api_key
         self._touch()
         print(f"➡️ [BACKEND] Received 'verify_deepgram' for session {self.session_id}")
-        is_valid = await verify_deepgram_api_key()
+        try:
+            is_valid = await verify_deepgram_api_key()
+        except Exception as exc:
+            print(f"❌ Deepgram verification crashed: {type(exc).__name__}: {exc}")
+            is_valid = False
         print(f"⬅️ [BACKEND] Sending 'api_key_status' for Deepgram. Valid: {is_valid}")
         await self._send_json("api_key_status", {"service": "deepgram", "valid": is_valid})
 
@@ -76,6 +84,7 @@ class InterviewSession:
         try:
             self._speaker_roles = {}
             self.transcript_buffer = ""
+            self._last_final_role = None
             primary_provider_config = payload.get('aiProvider')
             secondary_provider_config = payload.get('aiSecondaryProvider')
             primary_vision_config = payload.get('visionProvider')
@@ -85,14 +94,36 @@ class InterviewSession:
             self.state["is_muted"] = payload.get('is_muted', False)
             self.state["process_all_speakers"] = payload.get('process_all_speakers', True)
             self.state["is_universally_muted"] = payload.get('is_universally_muted', False)
-            self.state["response_mode"] = payload.get('response_mode', 'detailed')
+            self.state["response_mode"] = payload.get('response_mode', 'concise')
             self.state["answer_mode"] = payload.get('answer_mode', 'automatic')
             self.state["auto_mode_enabled"] = payload.get('auto_mode_enabled', True)
             native_index = payload.get('nativeMicIndex')
             self.state["native_mic_index"] = int(native_index) if native_index is not None else None
+            self.state["native_channels"] = 1
 
-            health_results = await self.initialize_managers(primary_provider_config, secondary_provider_config, primary_vision_config, secondary_vision_config, onboarding_context)
-            await self._start_native_audio()
+            # Probe before the STT socket is created: native capture can keep
+            # the mic and system loopback on separate Deepgram channels, while
+            # the browser fallback only has one mixed stream and must diarize.
+            native_ok = False
+            try:
+                from services.audio_capture import probe_native_audio
+                native_ok = bool((await asyncio.to_thread(probe_native_audio)).get("available"))
+            except Exception as probe_err:
+                print(f"⚠️ Native audio probe failed: {probe_err}")
+            stt_channels = 2 if native_ok else 1
+
+            health_results = await self.initialize_managers(
+                primary_provider_config, secondary_provider_config,
+                primary_vision_config, secondary_vision_config,
+                onboarding_context, stt_channels=stt_channels,
+            )
+            await self._start_native_audio(channels=stt_channels)
+
+            # If the interview starts in vision mode / universal pause, no audio
+            # will flow. Closing the socket here prevents the idle Deepgram
+            # timeout from filling the log until the user unpauses.
+            if self.state.get("is_universally_muted") and self.stt_manager:
+                await self.stt_manager.finish()
             
             current_preset = self.llm_manager.get_current_preset_info()
             await self._send_json("preset_initialized", {
@@ -149,10 +180,11 @@ class InterviewSession:
     async def handle_config_update(self, payload: dict):
         """Handles configuration updates from the client."""
         self._touch()
+        was_universally_muted = self.state.get("is_universally_muted", False)
         if 'processAllSpeakers' in payload:
             self.state["process_all_speakers"] = payload['processAllSpeakers']
         if 'isUniversallyMuted' in payload:
-            self.state["is_universally_muted"] = payload['isUniversallyMuted']
+            self.state["is_universally_muted"] = bool(payload['isUniversallyMuted'])
         if 'isMicMuted' in payload:
             self.state["is_muted"] = payload['isMicMuted']
         if 'responseMode' in payload:
@@ -162,6 +194,12 @@ class InterviewSession:
         if 'answerMode' in payload:
             self.state["answer_mode"] = payload['answerMode']
         await self._send_json("config_updated", self.state)
+
+        # Universal mute (vision mode / interview pause) stops audio at the
+        # source, so the Deepgram socket would time out idle after ~10 s and
+        # spray reconnect errors. Close it on pause and reopen on resume.
+        if self.state["is_universally_muted"] != was_universally_muted:
+            await self._set_capture_paused(self.state["is_universally_muted"])
 
     async def handle_switch_preset(self, payload: dict):
         """Handles preset switching."""
@@ -201,11 +239,19 @@ class InterviewSession:
                 print(f"♻️ Dropped {total_before - len(screenshots)} duplicate screenshot(s) before analysis")
             
             if not vision_config or not vision_config.get('provider') or not vision_config.get('model'):
-                await self._send_json("vision_analysis_result", {
-                    "success": False,
-                    "error": "Vision provider configuration missing"
-                })
-                return
+                # The client occasionally sends this before presets settle.
+                # Fall back to the first configured vision manager instead of
+                # refusing to read the screenshot.
+                primary = vision_service.active_vision_providers.get('primary') or next(
+                    iter(vision_service.active_vision_providers.values()), None
+                )
+                if primary is None:
+                    await self._send_json("vision_analysis_result", {
+                        "success": False,
+                        "error": "Vision provider configuration missing"
+                    })
+                    return
+                vision_config = {"provider": primary.provider_name, "model": primary.model_name}
             
             provider_name = vision_config['provider']
             model_name = vision_config['model']
@@ -229,7 +275,11 @@ class InterviewSession:
                 **result_info
             })
             
-            print(f"✅ Session {self.session_id}: Vision analysis completed successfully")
+            if result_info.get("success"):
+                print(f"✅ Session {self.session_id}: Vision analysis completed successfully")
+            else:
+                print(f"⚠️ Session {self.session_id}: Vision analysis failed — "
+                      f"{result_info.get('error')} ({result_info.get('detail', '')})")
             
         except Exception as e:
             print(f"❌ CRITICAL: Session {self.session_id}: Vision analysis failed: {e}")
@@ -269,6 +319,7 @@ class InterviewSession:
         print(f"🔄 Session {self.session_id}: Resetting interview context...")
         self.transcript_buffer = ""
         self._speaker_roles = {}
+        self._last_final_role = None
         if self.silence_timer:
             self.silence_timer.cancel()
         
@@ -278,7 +329,7 @@ class InterviewSession:
         await self._send_json("session_reset_complete", {"status": "ok"})
         print(f"✅ Session {self.session_id}: Context has been reset.")
 
-    async def initialize_managers(self, primary_provider_config, secondary_provider_config, primary_vision_config, secondary_vision_config, onboarding_context):
+    async def initialize_managers(self, primary_provider_config, secondary_provider_config, primary_vision_config, secondary_vision_config, onboarding_context, stt_channels=1):
         """Initializes all necessary managers for the session."""
         self.llm_manager = MultiLLMManager()
         config_loaded = self.llm_manager.load_configuration(
@@ -300,8 +351,19 @@ class InterviewSession:
             print(f"⚠️ Session {self.session_id}: No vision providers loaded — screenshots will fail until configured")
 
         user_languages = onboarding_context.get('selectedLanguages', [])
-        self.stt_manager = DeepgramManager(self.on_transcript, user_languages)
-        await self.stt_manager.start()
+        self.stt_manager = DeepgramManager(
+            self.on_transcript, user_languages, channels=stt_channels,
+            utterance_end_callback=self.on_utterance_end,
+            speech_started_callback=self.on_speech_started,
+        )
+        started = await self.stt_manager.start()
+        if not started:
+            # The manager keeps retrying, but the UI should say why no words
+            # are arriving instead of looking healthy and silent.
+            await self._send_json("stt_status", {
+                "connected": False,
+                "message": "Speech-to-text could not connect. Retrying in the background.",
+            })
         
         self.is_active = True
         return health_results
@@ -315,19 +377,49 @@ class InterviewSession:
             return
 
         self.last_question = question
+        acquired = False
 
-        if self._answer_lock.locked():
-            print(f"⏳ Session {self.session_id}: waiting for the previous answer to finish")
+        try:
+            if source == "voice":
+                # A spoken question is only useful while it is current. If a
+                # previous answer is still streaming, waiting behind it put a
+                # stale answer on screen seconds late; drop it instead.
+                try:
+                    await asyncio.wait_for(
+                        self._answer_lock.acquire(),
+                        timeout=max(1.0, settings.STALE_QUESTION_WAIT_S),
+                    )
+                    acquired = True
+                except asyncio.TimeoutError:
+                    print(f"⏭️ Session {self.session_id}: dropping a stale question — "
+                          f"the previous answer is still running")
+                    await self._send_json("ai_answer_complete", {
+                        "answer": "",
+                        "question": question,
+                        "source": source,
+                        "success": False,
+                        "error": "superseded",
+                        "message": "Skipped: a newer answer was already in flight.",
+                    })
+                    return
+            else:
+                await self._answer_lock.acquire()
+                acquired = True
 
-        async with self._answer_lock:
             try:
                 await self._send_json("ai_processing_started", {"question": question, "source": source})
 
                 async def stream_callback(chunk: str, chunk_type: str):
                     return await self._send_json("ai_answer_chunk", {"chunk": chunk, "chunk_type": chunk_type})
 
+                # A spoken question is answered inside the interview, so the
+                # whole fallback chain gets a shorter budget than a manual one.
+                budget = (settings.LIVE_ANSWER_BUDGET_S if source in ("voice", "manual")
+                          else settings.LLM_TOTAL_TIMEOUT_S)
                 answer, result_info = await self.llm_manager.get_ai_answer(
-                    question, stream_callback, response_style=self.state.get("response_mode")
+                    question, stream_callback,
+                    response_style=self.state.get("response_mode"),
+                    deadline=time.monotonic() + budget,
                 )
 
                 # Failures carry an `error` key (and may omit `success`). Mark them
@@ -346,6 +438,7 @@ class InterviewSession:
                     "source": source,
                     **result_info,
                 })
+                self._last_answered = (question, time.time())
                 print(f"🤖 AI STREAMING COMPLETE for session {self.session_id} (source={source})")
 
             except Exception as e:
@@ -358,6 +451,9 @@ class InterviewSession:
                     "error": "processing_error",
                     "message": "Error processing transcript.",
                 })
+        finally:
+            if acquired:
+                self._answer_lock.release()
 
     async def _process_aggregated_transcript(self):
         """Processes the buffered transcript after a period of silence."""
@@ -366,16 +462,49 @@ class InterviewSession:
 
         transcript = self.transcript_buffer
         self.transcript_buffer = ""
+        self.last_question = transcript
+
+        # Close the transcript card for this utterance either way.
+        await self._send_json("interviewer_utterance_end", {"question": transcript})
+
+        if not self._looks_like_prompt(transcript):
+            print(f"⏭️ Silence after non-question speech — not answering: {transcript[:80]}")
+            self.last_question = ""
+            return
 
         print(f"✅ Silence detected. Processing transcript for session {self.session_id}: {transcript}")
         if not self.llm_manager or not self.websocket:
             return
 
         if not self.state.get("auto_mode_enabled", True):
-            print(f"⏸️ Auto mode disabled - storing transcript without answering")
+            print("⏸️ Auto mode disabled - storing transcript without answering")
             self.last_question = transcript
             return
         await self._answer_question(transcript, source="voice")
+
+    async def handle_force_answer(self, payload: dict):
+        """Answers the last utterance now, without waiting for auto mode.
+
+        Manual mode still transcribes and buffers interviewer speech; this is
+        the trigger the UI/hotkey uses to send that buffered question.
+        """
+        self._touch()
+        question = (payload or {}).get('question') or self.transcript_buffer or self.last_question
+        question = (question or "").strip()
+        if not question:
+            await self._send_json("error", {"message": "No question has been heard yet."})
+            return
+        if not self.llm_manager:
+            await self._send_json("error", {"message": "AI providers not initialized"})
+            return
+        # The trigger can race the automatic answer for the same utterance.
+        # Do not queue a second identical answer in that window.
+        if (question == self._last_answered[0]
+                and time.time() - self._last_answered[1] < 6.0):
+            print("⏭️ force_answer: this question was just answered")
+            return
+        self.transcript_buffer = ""
+        await self._answer_question(question, source="manual")
 
     async def handle_ask_text(self, payload: dict):
         """Answers a plain-text question (clipboard paste / typed) with no OCR needed."""
@@ -427,8 +556,23 @@ class InterviewSession:
         self._touch()
         transcript = data.get('transcript', '').strip()
         is_final = data.get('is_final', False)
-        role = self._role_for_speaker(data.get('speaker', 0))
-        data['role'] = role
+        speech_final = data.get('speech_final', False)
+        channel = data.get('channel', 0)
+        if self.state.get("native_channels") == 2:
+            # Split stereo: the mic is always the candidate, the system
+            # loopback is always the interviewer. No diarization guesswork.
+            role = "interviewer" if int(channel) == 1 else "candidate"
+            data['role'] = role
+        else:
+            role = self._role_for_speaker(data.get('speaker', 0))
+            data['role'] = role
+        # One id per interviewer utterance. Every sentence of a monologue shares
+        # it, so the UI keeps one transcript card instead of one per sentence.
+        if role == "interviewer":
+            if is_final and not self.transcript_buffer and transcript:
+                self._utterance_seq += 1
+            data['utterance_id'] = self._utterance_seq
+        data['speech_final'] = speech_final
         await self._send_json("transcript_update", data)
 
         if not transcript:
@@ -437,29 +581,161 @@ class InterviewSession:
         # Only interviewer speech triggers an answer. Candidate speech is kept
         # in context as the user's own response.
         if role == "candidate":
-            if is_final and self.llm_manager:
-                self.llm_manager.process_candidate_response(transcript)
+            if is_final:
+                self._last_final_role = "candidate"
+                if self.llm_manager:
+                    self.llm_manager.process_candidate_response(transcript)
             return
 
+        if is_final:
+            # Every final segment is appended; a real pause is what marks the
+            # end of the question. Deepgram emits speech_final at commas and
+            # periods too, so answering there produced one bubble per sentence.
+            self.transcript_buffer = (self.transcript_buffer + " " + transcript).strip()
+            self.last_question = self.transcript_buffer
+            if role == "interviewer":
+                self._last_final_role = role
+                delay = self._settle_delay_for(self.transcript_buffer)
+                if not self.state.get("auto_mode_enabled", True):
+                    return
+                if delay is None:
+                    # Bare statement: likely mid-monologue. Wait for the rest.
+                    if self.silence_timer and not self.silence_timer.done():
+                        self.silence_timer.cancel()
+                        self.silence_timer = None
+                    return
+                # Only one timer exists. Every new final pushes it forward, so
+                # a multi-sentence question becomes one prompt and one answer.
+                self._restart_answer_timer(delay)
+        else:
+            # Interim results are display-only.
+            return
+
+    # Leading words that make an utterance a request rather than narration.
+    _PROMPT_CUES = (
+        "what", "why", "how", "when", "where", "who", "which", "whose",
+        "can", "could", "would", "should", "will", "shall", "do", "does",
+        "did", "are", "is", "was", "were", "have", "has", "had",
+        "tell", "explain", "describe", "walk", "talk", "give", "write",
+        "implement", "design", "build", "create", "code", "solve", "find",
+        "return", "given", "suppose", "imagine", "consider", "compare",
+        "contrast", "define", "discuss", "calculate", "derive", "prove",
+        "optimize", "debug", "refactor", "review", "reverse", "sort",
+        "merge", "insert", "delete", "search", "traverse", "analyze",
+        "list", "name", "state", "outline", "summarize",
+    )
+    _PROMPT_PHRASES = (
+        "tell me about", "walk me through", "talk about", "your experience",
+        "have you", "why should", "how would", "what would", "can you",
+    )
+    _FILLERS = frozenset({
+        "so", "okay", "ok", "now", "great", "alright", "well", "next",
+        "and", "but", "then", "also", "good", "cool", "sure", "yeah",
+        "yes", "um", "uh", "like", "just", "right",
+    })
+
+    @classmethod
+    def _settle_delay_for(cls, text: str) -> Optional[float]:
+        """Seconds to wait before answering, or None if this is not a prompt.
+
+        The timers here are safety nets, not the primary trigger: Deepgram's
+        UtteranceEnd normally fires a real ~1 s pause and shortens this window
+        further. The question mark is a strong end-of-question signal, so it
+        answers almost immediately; a bare statement waits for the monologue
+        to continue.
+        """
+        cleaned = (text or "").strip()
+        if not cleaned:
+            return None
+        if not cls._looks_like_prompt(cleaned):
+            return None
+        if cleaned.endswith("?"):
+            return max(0.3, settings.FAST_ANSWER_MS / 1000.0)
+        return max(0.8, settings.INSTRUCTION_SETTLE_MS / 1000.0)
+
+    @classmethod
+    def _looks_like_prompt(cls, text: str) -> bool:
+        """True for a question or an interview instruction.
+
+        Background audio (a video, a story, a call on hold) is transcribed
+        too. Answering every declarative sentence produced confident answers
+        to fiction; only prompts should reach the model.
+        """
+        cleaned = (text or "").strip()
+        if not cleaned:
+            return False
+        # A one-word reaction ("What?", "Why?") is not a question to answer.
+        if len(cleaned.split()) < 2:
+            return False
+        if "?" in cleaned:
+            return True
+        lowered = cleaned.lower().replace("’", "'")
+        if any(phrase in lowered for phrase in cls._PROMPT_PHRASES):
+            return True
+        return cls._starts_like_prompt(lowered)
+
+    @classmethod
+    def _starts_like_prompt(cls, lowered: str) -> bool:
+        """True when any clause opens on a cue word after filler words.
+
+        "So, tell me about yourself" is a prompt; "But with time, they..."
+        is not. The first real word of each clause decides.
+        """
+        for clause in re.split(r"[.!?;]", lowered):
+            for word in clause.replace(",", " ").split():
+                if word in cls._FILLERS:
+                    continue
+                if word.split("'")[0] in cls._PROMPT_CUES:
+                    return True
+                break
+        return False
+
+    async def on_speech_started(self, _payload=None):
+        """Speech resumed.
+
+        The answer timer is rescheduled by every final segment, so a following
+        sentence already pushes it out. Cancelling here would let background
+        noise on the mic block the pending question from ever being answered.
+        """
+        return
+
+    async def on_utterance_end(self, _payload=None):
+        """Deepgram saw a real pause: answer now, do not wait out the settle net.
+
+        The sentence-level timer exists only in case this event is dropped.
+        When it arrives, it is the authoritative end of the question, so a
+        pending wait is shortened instead of left to run.
+        """
+        if self.state.get("is_universally_muted"):
+            return
+        if not self.transcript_buffer:
+            return
+        if self._last_final_role != "interviewer":
+            return
         if not self.state.get("auto_mode_enabled", True):
-            self.last_question = transcript if is_final else self.last_question
+            return
+        if not self._looks_like_prompt(self.transcript_buffer):
             return
 
-        if self.silence_timer:
+        self._restart_answer_timer(
+            max(0.1, settings.UTTERANCE_END_SETTLE_MS / 1000.0)
+        )
+
+    def _restart_answer_timer(self, delay: float):
+        if (self.silence_timer and not self.silence_timer.done()
+                and not self.silence_timer.cancelled()):
             self.silence_timer.cancel()
 
         async def delayed_processing():
-            # Deepgram has already waited for the end of speech. Keep only a
-            # short extra window for multiple final segments to be combined.
-            await asyncio.sleep(settings.TRANSCRIPT_SETTLE_MS / 1000.0)
-            await self._process_aggregated_transcript()
+            try:
+                await asyncio.sleep(max(0.05, delay))
+                await self._process_aggregated_transcript()
+            except asyncio.CancelledError:
+                return
 
         self.silence_timer = asyncio.create_task(delayed_processing())
 
-        if is_final:
-            self.transcript_buffer = (self.transcript_buffer + " " + transcript).strip()
-
-    async def _start_native_audio(self):
+    async def _start_native_audio(self, channels=1):
         """Starts backend mic + loopback capture so the browser stays prompt-free.
 
         Falls back silently to the browser capture path when native capture is
@@ -467,6 +743,9 @@ class InterviewSession:
         """
         if not self.stt_manager:
             return
+        # A duplicate start_interview (or a resume) must not leave two mixer
+        # threads streaming into the same socket.
+        self._stop_native_audio()
         try:
             from services.audio_capture import NativeAudioCapture
             stt = self.stt_manager
@@ -475,18 +754,25 @@ class InterviewSession:
                 send_audio=stt.send_audio,
                 get_state=lambda: self.state,
                 loop=loop,
+                channels=channels,
             )
             capture.start(mic_index=self.state.get("native_mic_index"))
         except Exception as exc:
             self.audio_capture = None
             self.native_audio_active = False
+            self.state["native_channels"] = 1
             print(f"⚠️ Session {self.session_id}: native audio unavailable, "
                   f"falling back to browser capture: {exc}")
+            try:
+                await self.stt_manager.set_channels(1)
+            except Exception as switch_err:
+                print(f"⚠️ Could not switch STT back to mono: {switch_err}")
             await self._send_json("native_audio_status", {
                 "active": False,
                 "reason": str(exc),
             })
             return
+        self.state["native_channels"] = channels
         self.audio_capture = capture
         self.native_audio_active = True
         await self._send_json("native_audio_status", {
@@ -504,12 +790,61 @@ class InterviewSession:
         self.audio_capture = None
         self.native_audio_active = False
 
+    async def _set_capture_paused(self, paused: bool):
+        """Stop or restart STT and native capture as one unit.
+
+        Paused means no audio reaches Deepgram: universal mute (vision mode,
+        Alt+Pause) and a disconnected client both land here. An open socket
+        with no audio is closed by Deepgram after ~10 s and then logs a
+        traceback per send, so the socket is closed instead of idled.
+        """
+        if paused:
+            self._stop_native_audio()
+            if self.stt_manager:
+                try:
+                    await self.stt_manager.finish()
+                except Exception as exc:
+                    print(f"⚠️ Session {self.session_id}: STT pause failed: {exc}")
+            if (self.silence_timer and not self.silence_timer.done()
+                and not self.silence_timer.cancelled()):
+                self.silence_timer.cancel()
+            self.silence_timer = None
+            return
+
+        if not self.is_active or self.stt_manager is None:
+            return
+        if not self.stt_manager.is_connected:
+            try:
+                self.stt_manager.stop_event.clear()
+                await self.stt_manager.start()
+            except Exception as exc:
+                print(f"⚠️ Session {self.session_id}: STT resume failed: {exc}")
+        if not self.native_audio_active:
+            channels = self.state.get("native_channels", 1)
+            await self._start_native_audio(channels=channels)
+
+    async def pause_media(self):
+        """Stop capture/STT while no client is connected."""
+        if not self.is_active and not self.native_audio_active:
+            # Already cleaned up: end_interview closes both, then the socket
+            # disconnect calls this. Do not close the STT manager twice.
+            return
+        await self._set_capture_paused(True)
+
+    async def resume_media(self):
+        """Restart capture after a client reconnects to a live session."""
+        if self.state.get("is_universally_muted", False):
+            await self._set_capture_paused(True)
+            return
+        await self._set_capture_paused(False)
+
     async def cleanup(self):
         """Cleans up resources for the session."""
         self._stop_native_audio()
         if self.stt_manager:
             await self.stt_manager.finish()
-        if self.silence_timer and not self.silence_timer.done():
+        if (self.silence_timer and not self.silence_timer.done()
+                and not self.silence_timer.cancelled()):
             self.silence_timer.cancel()
         self.is_active = False
         print(f"Session {self.session_id} cleaned up.")

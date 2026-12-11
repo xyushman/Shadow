@@ -13,6 +13,7 @@ import numpy as np
 from api.session_manager import InterviewSession
 from services.audio_capture import NativeAudioCapture
 from services.audio_capture import MAX_BUFFER_SAMPLES
+from services.audio_capture import _interleave_stereo
 from services.stt_service import DeepgramManager
 
 
@@ -63,6 +64,23 @@ class AudioMixerTests(unittest.TestCase):
         # The newest samples are kept, not the stale ones.
         self.assertEqual(int(buf[0][-1]), MAX_BUFFER_SAMPLES * 2 - 1)
 
+    def test_interleave_stereo_keeps_mic_on_even_samples(self):
+        mic = np.array([1.0, 2.0, 3.0], dtype=np.float32)
+        system = np.array([10.0, 20.0, 30.0], dtype=np.float32)
+
+        frame = _interleave_stereo(mic, system)
+
+        self.assertEqual(frame.size, 6)
+        np.testing.assert_array_equal(frame[0::2], mic)
+        np.testing.assert_array_equal(frame[1::2], system)
+
+    def test_interleave_rejects_mismatched_lengths(self):
+        with self.assertRaises(ValueError):
+            _interleave_stereo(
+                np.zeros(3, dtype=np.float32),
+                np.zeros(4, dtype=np.float32),
+            )
+
 
 class TranscriptRoleTests(unittest.IsolatedAsyncioTestCase):
     async def test_first_voice_is_interviewer_second_is_candidate(self):
@@ -102,6 +120,66 @@ class TranscriptRoleTests(unittest.IsolatedAsyncioTestCase):
             "speaker": 1, "transcript": "It is a style.", "is_final": True,
         })
 
+        self.assertEqual(session.transcript_buffer, "Explain REST.")
+
+    async def test_split_channels_pin_roles_regardless_of_speaker_order(self):
+        session = InterviewSession("test-channels")
+        session.state["native_channels"] = 2
+        roles = []
+
+        async def capture(_type, payload):
+            roles.append(payload.get("role"))
+
+        session._send_json = capture
+        # Mic (channel 0) speaks first, but is always the candidate.
+        await session.on_transcript({
+            "speaker": 0, "channel": 0, "transcript": "Hello.",
+            "is_final": True, "speech_final": True,
+        })
+        await session.on_transcript({
+            "speaker": 0, "channel": 1, "transcript": "Tell me about REST.",
+            "is_final": True, "speech_final": True,
+        })
+
+        self.assertEqual(roles, ["candidate", "interviewer"])
+        self.assertEqual(session._speaker_roles, {})
+
+    async def test_final_segments_accumulate_until_speech_final(self):
+        session = InterviewSession("test-utterance")
+        session.state["native_channels"] = 2
+
+        async def noop(_type, payload):
+            return None
+
+        session._send_json = noop
+        await session.on_transcript({
+            "channel": 1, "transcript": "First part",
+            "is_final": True, "speech_final": False,
+        })
+        await session.on_transcript({
+            "channel": 1, "transcript": "and second part?",
+            "is_final": True, "speech_final": True,
+        })
+
+        self.assertEqual(session.transcript_buffer, "First part and second part?")
+        self.assertIsNotNone(session.silence_timer)
+        session.silence_timer.cancel()
+
+    async def test_interim_does_not_schedule_an_answer(self):
+        session = InterviewSession("test-interim")
+        session.state["native_channels"] = 2
+        session.state["auto_mode_enabled"] = True
+
+        async def noop(_type, payload):
+            return None
+
+        session._send_json = noop
+        await session.on_transcript({
+            "channel": 1, "transcript": "partial question",
+            "is_final": False, "speech_final": False,
+        })
+
+        self.assertIsNone(session.silence_timer)
         self.assertEqual(session.transcript_buffer, "")
 
 
@@ -141,6 +219,33 @@ class DeepgramReconnectTests(unittest.IsolatedAsyncioTestCase):
         await mgr.on_close()
 
         self.assertIsNone(mgr._reconnect_task)
+
+    async def test_open_is_what_resets_the_backoff(self):
+        mgr = self._manager()
+        mgr._reconnect_attempts = 4
+
+        await mgr.on_close()
+        self.assertTrue(mgr._reconnect_task is not None)
+        mgr._reconnect_task.cancel()
+        self.assertEqual(mgr._reconnect_attempts, 4)
+
+        await mgr.on_open()
+        self.assertEqual(mgr._reconnect_attempts, 0)
+
+
+class LiveOptionsTests(unittest.TestCase):
+    def test_utterance_end_respects_the_api_minimum(self):
+        # Below 1000 ms Deepgram rejects the socket with HTTP 400; the SDK
+        # swallows that, which looks exactly like a silent transcription.
+        mgr = DeepgramManager(None, channels=2)
+        options = mgr._live_options(["kubernetes"])
+        self.assertGreaterEqual(options.utterance_end_ms, 1000)
+
+    def test_endpointing_is_low_latency(self):
+        mgr = DeepgramManager(None, channels=2)
+        options = mgr._live_options(["kubernetes"])
+        self.assertLessEqual(options.endpointing, 400)
+        self.assertTrue(options.interim_results)
 
 
 if __name__ == "__main__":

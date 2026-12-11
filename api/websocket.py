@@ -1,6 +1,3 @@
-import asyncio
-import orjson
-from datetime import datetime
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect, Query
 from typing import Optional
 
@@ -22,6 +19,10 @@ async def websocket_endpoint(websocket: WebSocket, session_id: Optional[str] = Q
             session.websocket = websocket
             await websocket.accept()
             await send_json(websocket, "session_resumed", {"session_id": session.session_id})
+            try:
+                await session.resume_media()
+            except Exception as resume_err:
+                print(f"⚠️ Session resume media failed: {resume_err}")
         else:
             print(f"⚠️ Session not found: {session_id}. Creating new session.")
     
@@ -61,7 +62,15 @@ async def websocket_endpoint(websocket: WebSocket, session_id: Optional[str] = Q
         # the fresh connection.
         if session.websocket is websocket:
             session.websocket = None
+            try:
+                await session.pause_media()
+            except Exception as pause_err:
+                print(f"⚠️ Session pause failed: {pause_err}")
     except Exception as e:
         print(f"❌ Unhandled WebSocket error in session {session.session_id}: {e}")
         if session.websocket is websocket:
             session.websocket = None
+            try:
+                await session.pause_media()
+            except Exception as pause_err:
+                print(f"⚠️ Session pause failed: {pause_err}")

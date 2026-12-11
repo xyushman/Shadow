@@ -54,6 +54,7 @@
     flex-shrink: 0;
     box-sizing: border-box;
     min-height: 42px;
+    flex-wrap: nowrap;
 }
 
 .session-info {
@@ -85,17 +86,71 @@
     text-overflow: ellipsis;
 }
 
-@media (max-width: 760px) {
-    .live-status > span {
+@media (max-width: 1200px) {
+    .live-status {
         display: none;
     }
 
+    .live-header {
+        gap: 0.35rem;
+        padding: 0.35rem 0.5rem;
+    }
+
     .header-controls {
-        gap: 0.3rem;
+        flex: 0 0 auto;
+        justify-content: flex-end;
+        min-width: 0;
     }
 
     .control-group {
-        gap: 0.3rem;
+        gap: 0.2rem;
+        flex-wrap: nowrap;
+    }
+
+    .toggle-btn,
+    .pill-btn,
+    .mute-btn,
+    .reset-btn,
+    .end-btn {
+        padding: 0.2rem 0.34rem;
+        font-size: 0.62rem;
+        white-space: nowrap;
+    }
+
+    .live-header .preset-indicator {
+        max-width: 150px;
+        flex-shrink: 1;
+    }
+
+    .live-header .preset-name,
+    .live-header .preset-provider {
+        max-width: 130px;
+    }
+
+    .live-header .preset-provider {
+        display: none;
+    }
+}
+
+@media (max-width: 700px) {
+    .live-header {
+        flex-wrap: wrap;
+    }
+
+    .header-controls {
+        flex: 1 1 100%;
+        order: 2;
+        flex-wrap: wrap;
+        justify-content: flex-start;
+    }
+
+    .preset-indicator {
+        order: 1;
+        max-width: 100%;
+    }
+
+    #response-style-btn {
+        min-width: 0;
     }
 }
 
@@ -151,6 +206,19 @@
 }
 
 /* Auto mode / response style toggles + pill buttons in the live header */
+.live-header .toggle-btn,
+.live-header .pill-btn,
+.live-header .mute-btn,
+.live-header .reset-btn,
+.live-header .end-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: auto;
+    margin-top: 0;
+    flex: 0 0 auto;
+}
+
 .toggle-btn,
 .pill-btn {
     background: rgba(255, 255, 255, 0.06);
@@ -1044,6 +1112,10 @@
 }
 
 .response-action-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: auto;
     background: rgba(255, 255, 255, 0.05);
     border: 1px solid var(--border-color);
     color: var(--text-color);
@@ -1061,4 +1133,459 @@
 .response-action-btn:disabled {
     opacity: 0.4;
     cursor: default;
+}
+
+/* ===== Pluely-style workspace =========================================== */
+/* Two panes: transcript left, suggested answer right. Compact top bar. */
+
+.live-header {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.5rem 0.9rem;
+    min-height: 52px;
+    background: rgba(8, 8, 8, 0.86);
+    border-bottom: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.live-brand {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    min-width: 0;
+    flex: 0 1 auto;
+}
+
+.live-brand-mark {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    flex: 0 0 24px;
+    border-radius: 7px;
+    background: #ffffff;
+    color: #000000;
+    font-size: 0.72rem;
+    font-weight: 800;
+    letter-spacing: -0.02em;
+}
+
+.live-brand-name {
+    font-size: 0.86rem;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    white-space: nowrap;
+}
+
+.live-status-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+    height: 24px;
+    padding: 0 0.55rem;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 999px;
+    color: var(--text-secondary);
+    font-size: 0.68rem;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    white-space: nowrap;
+}
+
+.live-status-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #ffffff;
+    animation: statusPulse 2s ease-out infinite;
+}
+
+.live-status-pill.paused .live-status-dot {
+    animation: none;
+    opacity: 0.45;
+}
+
+@keyframes statusPulse {
+    0% { box-shadow: 0 0 0 0 rgba(255, 255, 255, 0.4); }
+    70% { box-shadow: 0 0 0 6px rgba(255, 255, 255, 0); }
+    100% { box-shadow: 0 0 0 0 rgba(255, 255, 255, 0); }
+}
+
+.live-header .header-controls {
+    margin-left: auto;
+    display: flex;
+    align-items: center;
+    gap: 0.3rem;
+    flex-wrap: nowrap;
+    min-width: 0;
+}
+
+.live-header .toggle-btn {
+    height: 28px;
+    padding: 0 0.65rem;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 0.7rem;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    width: auto;
+    margin: 0;
+    flex: 0 0 auto;
+}
+
+.live-header .toggle-btn.active,
+.live-header .toggle-btn.auto-on {
+    background: #ffffff;
+    border-color: #ffffff;
+    color: #000000;
+}
+
+.live-header .header-icon-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.2rem;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border-radius: 8px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 0.78rem;
+    margin: 0;
+    flex: 0 0 28px;
+}
+
+.live-header .header-icon-btn:hover:not(:disabled) {
+    background: rgba(255, 255, 255, 0.08);
+    border-color: rgba(255, 255, 255, 0.1);
+    color: #ffffff;
+}
+
+.live-header .header-icon-btn.muted {
+    color: #999;
+    background: rgba(255, 255, 255, 0.05);
+}
+
+.live-header .end-btn {
+    width: auto;
+    height: 28px;
+    margin: 0;
+    padding: 0 0.7rem;
+    border-radius: 999px;
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    background: transparent;
+    color: #ffffff;
+    font-size: 0.7rem;
+    font-weight: 600;
+    flex: 0 0 auto;
+}
+
+.interview-content {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
+    gap: 1px;
+    background: rgba(255, 255, 255, 0.06);
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+}
+
+.workspace-panel {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    min-height: 0;
+    background: rgba(6, 6, 6, 0.72);
+    overflow: hidden;
+}
+
+.panel-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    height: 36px;
+    padding: 0 0.9rem;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+    flex-shrink: 0;
+}
+
+.panel-title {
+    font-size: 0.66rem;
+    font-weight: 700;
+    letter-spacing: 0.09em;
+    text-transform: uppercase;
+    color: var(--text-tertiary);
+}
+
+.panel-hint {
+    font-size: 0.65rem;
+    color: rgba(255, 255, 255, 0.35);
+    white-space: nowrap;
+}
+
+.answer-view-toggle {
+    display: inline-flex;
+    gap: 2px;
+    padding: 2px;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 7px;
+}
+
+.answer-view-toggle .view-btn {
+    width: auto;
+    margin: 0;
+    padding: 2px 0.5rem;
+    border: none;
+    border-radius: 5px;
+    background: transparent;
+    color: var(--text-tertiary);
+    font-size: 0.65rem;
+    font-weight: 600;
+}
+
+.answer-view-toggle .view-btn.active {
+    background: rgba(255, 255, 255, 0.14);
+    color: #ffffff;
+}
+
+.conversation-stream,
+.answer-stream {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding: 0.85rem;
+    scroll-behavior: smooth;
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+}
+
+.answer-stream:empty::before {
+    content: "Answers appear here as the interviewer speaks.";
+    display: block;
+    margin: auto;
+    max-width: 240px;
+    text-align: center;
+    font-size: 0.75rem;
+    line-height: 1.5;
+    color: rgba(255, 255, 255, 0.34);
+}
+
+.conversation-stream.no-messages:empty::before {
+    content: "Listening. The transcript appears here.";
+    display: block;
+    margin: auto;
+    max-width: 220px;
+    text-align: center;
+    font-size: 0.75rem;
+    line-height: 1.5;
+    color: rgba(255, 255, 255, 0.34);
+}
+
+.transcript-panel .activity-indicator {
+    position: static;
+    transform: none;
+    align-self: center;
+    margin: 0 0 0.6rem;
+    padding: 0.35rem 0.8rem;
+    font-size: 0.7rem;
+}
+
+.message {
+    margin: 0;
+    padding: 0.7rem 0.8rem;
+    border-radius: 10px;
+    border: 1px solid rgba(255, 255, 255, 0.07);
+    background: rgba(255, 255, 255, 0.03);
+}
+
+.message:last-child {
+    margin-bottom: 0;
+}
+
+.message.interviewer {
+    border-left: 2px solid rgba(255, 255, 255, 0.45);
+    background: rgba(255, 255, 255, 0.035);
+}
+
+.message.candidate {
+    border-left: 2px solid rgba(255, 255, 255, 0.14);
+    opacity: 0.7;
+}
+
+.answer-stream .message.ai-response {
+    border-left: 2px solid #ffffff;
+    background: rgba(255, 255, 255, 0.055);
+}
+
+.message .label {
+    margin-bottom: 0.35rem;
+    font-size: 0.62rem;
+    letter-spacing: 0.1em;
+}
+
+.message .streaming-text {
+    font-size: 0.82rem;
+    line-height: 1.6;
+}
+
+.ask-composer {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    margin: 0 0.85rem 0.85rem;
+    padding: 0.3rem 0.3rem 0.3rem 0.7rem;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 12px;
+    background: rgba(255, 255, 255, 0.04);
+    flex-shrink: 0;
+}
+
+.ask-composer:focus-within {
+    border-color: rgba(255, 255, 255, 0.28);
+    background: rgba(255, 255, 255, 0.06);
+}
+
+.ask-composer input {
+    flex: 1;
+    min-width: 0;
+    height: 30px;
+    border: none;
+    outline: none;
+    background: transparent;
+    color: #ffffff;
+    font-family: inherit;
+    font-size: 0.78rem;
+}
+
+.ask-composer input::placeholder {
+    color: rgba(255, 255, 255, 0.35);
+}
+
+.ask-composer button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    margin: 0;
+    padding: 0;
+    border: none;
+    border-radius: 9px;
+    background: #ffffff;
+    color: #000000;
+    font-size: 0.86rem;
+    flex: 0 0 30px;
+}
+
+.followup-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+    padding: 0 0.85rem 0.6rem;
+    flex-shrink: 0;
+}
+
+.followup-chip {
+    width: auto;
+    margin: 0;
+    padding: 0.3rem 0.6rem;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 999px;
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 0.7rem;
+}
+
+.paste-panel {
+    bottom: 4.2rem;
+    z-index: 30;
+}
+
+.history-panel {
+    z-index: 40;
+}
+
+@media (max-width: 980px) {
+    .interview-content {
+        grid-template-columns: minmax(0, 1fr);
+        grid-template-rows: minmax(0, 0.9fr) minmax(0, 1.1fr);
+    }
+
+    .panel-hint {
+        display: none;
+    }
+
+    .live-status-pill {
+        display: none;
+    }
+
+    .live-header .toggle-btn {
+        padding: 0 0.5rem;
+    }
+}
+
+@media (max-width: 640px) {
+    .live-brand-name {
+        display: none;
+    }
+
+    .live-header {
+        padding: 0.4rem 0.55rem;
+    }
+
+    .live-header .header-icon-btn {
+        width: 26px;
+        height: 26px;
+        flex-basis: 26px;
+    }
+
+    .live-header .end-btn {
+        padding: 0 0.55rem;
+    }
+}
+
+.answer-stream.show-latest-only .message.ai-response:not(:last-of-type) {
+    display: none;
+}
+
+.answer-stream.show-latest-only .message.system-error:not(:last-of-type) {
+    display: none;
+}
+
+.live-brand,
+.live-brand-name,
+.live-brand-mark {
+    flex-shrink: 0;
+}
+
+.live-brand {
+    flex: 0 0 auto;
+}
+
+.live-brand-name {
+    margin-right: 0.1rem;
+}
+
+/* Keep the pane full height even before messages exist; the activity pill
+   belongs at the bottom of the transcript, not right under the header. */
+.transcript-panel .conversation-stream.no-messages {
+    flex: 1;
+}
+
+.transcript-panel .activity-indicator {
+    margin-top: auto;
+    margin-bottom: 0.75rem;
+}
+
+.live-status-pill {
+    margin-left: 0.35rem;
 }

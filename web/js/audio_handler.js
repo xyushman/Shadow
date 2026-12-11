@@ -295,8 +295,9 @@ export function stopAudioProcessing() {
         audioContext = null;
     }
     
-    // Reset mute state in the central manager
-    muteManager.setMicrophoneMute(true);
+    // Reset mute state in the central manager: the next interview starts
+    // listening, and the user can mute explicitly with Alt+M.
+    muteManager.setMicrophoneMute(false);
     muteManager.setUniversalMute(false);
     micGainNode = null;
 }

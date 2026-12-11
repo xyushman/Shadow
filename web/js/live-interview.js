@@ -8,6 +8,7 @@ import { StreamingMarkdownParser } from './streaming-markdown-parser.js';
 class LiveInterviewUI {
     constructor() {
         this.conversationStream = null;
+        this.answerStream = null;
         this.activityIndicator = null;
         this.endButton = null;
         this.resetButton = null;
@@ -15,6 +16,9 @@ class LiveInterviewUI {
         this.currentInterviewerElement = null; // Track interviewer message separately
         this.currentCandidateElement = null; // Track candidate message separately
         this.currentAIElement = null; // Track AI message separately
+        this.interviewerUtterance = ''; // Text of the in-progress interviewer utterance
+        this.interviewerUtteranceId = null; // Backend id for the open transcript card
+        this.candidateUtterance = ''; // Text of the in-progress candidate utterance
         this.lastAIResponse = '';     // Last completed AI answer (fed back via Alt+G/Alt+B)
         this.currentQuestion = '';    // Question tied to the in-flight answer
         this.answerHistory = [];      // [{question, answer, model, source, time}]
@@ -57,6 +61,7 @@ class LiveInterviewUI {
     // Initialize elements
     init() {
         this.conversationStream = document.getElementById('conversation-stream');
+        this.answerStream = document.getElementById('answer-stream');
         this.activityIndicator = document.getElementById('activity-indicator');
         this.endButton = document.getElementById('end-interview-btn');
         this.resetButton = document.getElementById('reset-interview-btn');
@@ -348,7 +353,17 @@ class LiveInterviewUI {
     }
 
     // Add interviewer question
-    addInterviewerQuestion(question, isInterim = false) {
+    addInterviewerQuestion(question, isInterim = false, speechFinal = true, utteranceId = null) {
+        // A new backend utterance id means the previous card is complete, even
+        // if its answer has not started yet. This keeps a multi-sentence
+        // monologue as one card without splitting on every sentence.
+        if (utteranceId !== null && utteranceId !== undefined) {
+            if (this.interviewerUtteranceId !== null
+                    && utteranceId !== this.interviewerUtteranceId) {
+                this.finishInterviewerUtterance(this.interviewerUtterance);
+            }
+            this.interviewerUtteranceId = utteranceId;
+        }
         // Live speech is high priority - but respect reading mode
         if (!this.scrollState.userReadingMode) {
             this.setScrollMode('live_bottom');
@@ -361,14 +376,29 @@ class LiveInterviewUI {
                 this.conversationStream.appendChild(this.currentInterviewerElement);
                 this.updateEmptyState();
             }
-            // Deepgram interim results are cumulative; replace, do not append.
-            this.updateInterviewerMessage(question);
+            // Deepgram interim results are cumulative for the current segment.
+            // Keep any final segments already committed to this utterance.
+            const pending = this.interviewerUtterance
+                ? `${this.interviewerUtterance} ${question}`.trim()
+                : question;
+            this.updateInterviewerMessage(pending);
         } else {
-            if (this.currentInterviewerElement) {
-                this.finalizeInterviewerMessage(question);
-            } else {
-                this.addMessage(question, 'interviewer');
+            // Finals arrive at every sentence boundary. Keep them in one open
+            // card until the backend reports a real pause (utterance_end), so
+            // a monologue is one question, not one card per sentence.
+            this.interviewerUtterance = this.interviewerUtterance
+                ? `${this.interviewerUtterance} ${question}`.trim()
+                : question;
+
+            if (!this.currentInterviewerElement) {
+                this.currentInterviewerElement = this.createMessageElement('', 'interviewer');
+                this.conversationStream.appendChild(this.currentInterviewerElement);
+                this.updateEmptyState();
             }
+
+            const contentDiv = this.currentInterviewerElement.querySelector('.streaming-text');
+            if (contentDiv) contentDiv.textContent = this.interviewerUtterance;
+            this.currentInterviewerElement.classList.add('interim');
             this.hideActivity();
             this.updateEmptyState();
             this.scrollState.isLiveSpeaking = false;
@@ -385,7 +415,7 @@ class LiveInterviewUI {
     }
 
     // Add candidate transcript (for when diarization is disabled - all speech from candidate)
-    addCandidateTranscript(transcript, isInterim = false) {
+    addCandidateTranscript(transcript, isInterim = false, speechFinal = true) {
         // Live speech is high priority - but respect reading mode
         if (!this.scrollState.userReadingMode) {
             this.setScrollMode('live_bottom');
@@ -398,13 +428,30 @@ class LiveInterviewUI {
                 this.conversationStream.appendChild(this.currentCandidateElement);
                 this.updateEmptyState();
             }
+            const pending = this.candidateUtterance
+                ? `${this.candidateUtterance} ${transcript}`.trim()
+                : transcript;
             // Deepgram interim results are cumulative; replace, do not append.
-            this.updateCandidateMessage(transcript);
+            this.updateCandidateMessage(pending);
         } else {
-            if (this.currentCandidateElement) {
-                this.finalizeCandidateMessage(transcript);
+            this.candidateUtterance = this.candidateUtterance
+                ? `${this.candidateUtterance} ${transcript}`.trim()
+                : transcript;
+
+            if (!this.currentCandidateElement) {
+                this.currentCandidateElement = this.createMessageElement('', 'candidate');
+                this.conversationStream.appendChild(this.currentCandidateElement);
+                this.updateEmptyState();
+            }
+
+            if (speechFinal) {
+                this.finalizeCandidateMessage(this.candidateUtterance);
+                this.currentCandidateElement = null;
+                this.candidateUtterance = '';
             } else {
-                this.addMessage(transcript, 'candidate');
+                const contentDiv = this.currentCandidateElement.querySelector('.streaming-text');
+                if (contentDiv) contentDiv.textContent = this.candidateUtterance;
+                this.currentCandidateElement.classList.add('interim');
             }
             this.hideActivity();
             this.updateEmptyState();
@@ -427,7 +474,7 @@ class LiveInterviewUI {
         const filteredResponse = this.filterThinkingContent(response);
         
         this.currentAIElement = this.createMessageElement(filteredResponse, 'ai-response');
-        this.conversationStream.appendChild(this.currentAIElement);
+        this._aiTarget().appendChild(this.currentAIElement);
 
         // Use ai_streaming mode to prevent forced scrolling
         this.setScrollMode('ai_streaming', this.currentAIElement);
@@ -462,7 +509,7 @@ class LiveInterviewUI {
         const filteredAnalysis = this.filterThinkingContent(analysis);
         
         const visionElement = this.createVisionAnalysisElement(filteredAnalysis, metadata);
-        this.conversationStream.appendChild(visionElement);
+        this._aiTarget().appendChild(visionElement);
 
         // Use ai_streaming mode to prevent forced scrolling
         this.setScrollMode('ai_streaming', visionElement);
@@ -482,12 +529,28 @@ class LiveInterviewUI {
         this.updateEmptyState();
     }
 
+    // AI cards live in the answer panel; transcript cards stay on the left.
+    _aiTarget() {
+        return this.answerStream || this.conversationStream;
+    }
+
     // Add message to conversation
     addMessage(content, type) {
         // Filter thinking content from all messages
         const filteredContent = this.filterThinkingContent(content);
-        
+
+        // A failed vision/screenshot loop can repeat the same error every few
+        // seconds. Keep one card for consecutive identical system errors.
+        if (type === 'system-error') {
+            const errors = this.conversationStream.querySelectorAll('.message.system-error');
+            const last = errors[errors.length - 1];
+            if (last && last.dataset.rawText === filteredContent) {
+                return;
+            }
+        }
+
         const messageElement = this.createMessageElement(filteredContent, type);
+        messageElement.dataset.rawText = filteredContent;
         this.conversationStream.appendChild(messageElement);
         this.startStreaming(messageElement, filteredContent);
         
@@ -514,6 +577,9 @@ class LiveInterviewUI {
                 break;
             case 'candidate':
                 label.textContent = '👤 Candidate';
+                break;
+            case 'system-error':
+                label.textContent = '⚠️ System';
                 break;
             default:
                 label.textContent = '🤖 AI Assistant';
@@ -915,26 +981,31 @@ class LiveInterviewUI {
 
     // Finalize interviewer message (for final results)
     finalizeInterviewerMessage(content) {
-        if (this.currentInterviewerElement) {
-            // Remove interim class to show typing animation for final result
-            this.currentInterviewerElement.classList.remove('interim');
-            
-            const contentDiv = this.currentInterviewerElement.querySelector('.streaming-text');
-            contentDiv.innerHTML = '';
-            
-            // Use streaming module for final content
-            this.streaming.streamContent(contentDiv, content, this.streaming.config.streamingSpeed).then(() => {
-                if (this.currentInterviewerElement) {
-                    this.currentInterviewerElement.classList.add('complete');
-                }
-            });
-            
-            // Clear the reference since this is final
-            this.currentInterviewerElement = null;
-            
-            // Reset auto-scroll for new response
-            this.autoScrollEnabled = true;
+        const el = this.currentInterviewerElement;
+        if (!el) return;
+        const contentDiv = el.querySelector('.streaming-text');
+        if (contentDiv) contentDiv.textContent = content;
+        el.classList.remove('interim');
+        el.classList.add('complete');
+        this.currentInterviewerElement = null;
+        this.autoScrollEnabled = true;
+    }
+
+    // Backend saw a real pause: close the open interviewer card and let the
+    // answer start. Without this, every sentence looked like a new question.
+    finishInterviewerUtterance(question) {
+        const text = (question || this.interviewerUtterance || '').trim();
+        if (!text) return;
+        if (!this.currentInterviewerElement) {
+            this.currentInterviewerElement = this.createMessageElement('', 'interviewer');
+            this.conversationStream.appendChild(this.currentInterviewerElement);
+            this.updateEmptyState();
         }
+        this.interviewerUtterance = text;
+        this.finalizeInterviewerMessage(text);
+        this.interviewerUtterance = '';
+        this.interviewerUtteranceId = null;
+        this.scrollState.isLiveSpeaking = false;
     }
 
     // Update candidate message (for interim results)
@@ -1046,11 +1117,26 @@ class LiveInterviewUI {
     // Start real-time streaming AI response
     startStreamingAIResponse(metadata = {}) {
         console.log('🚀 Starting real-time AI streaming with markdown parsing...');
+        window.setLiveStatus?.('Thinking');
+
+        // Any open interviewer card is finished once its answer starts.
+        if (this.interviewerUtterance) {
+            this.finishInterviewerUtterance(this.interviewerUtterance);
+        }
         
-        // If there's an existing streaming element, finalize it first
+        // If there's an existing streaming element, finalize it first. When it
+        // is still only a "Thinking..." placeholder, remove it instead of
+        // leaving an empty AI bubble above the real answer.
         if (this.currentStreamingElement) {
-            console.log('📝 Finalizing previous response before starting new one');
-            this.finalizeStreamingResponse({ forceFinalize: true });
+            const indicator = this.currentStreamingContent?.querySelector('.streaming-indicator');
+            if (indicator) {
+                this.currentStreamingElement.remove();
+            } else {
+                console.log('📝 Finalizing previous response before starting new one');
+                this.finalizeStreamingResponse({ forceFinalize: true });
+            }
+            this.currentStreamingElement = null;
+            this.currentStreamingContent = null;
         }
         
         // Reset markdown parser for new response
@@ -1061,7 +1147,7 @@ class LiveInterviewUI {
         
         // Create NEW AI response element for each response
         this.currentStreamingElement = this.createMessageElement('', 'ai-response');
-        this.conversationStream.appendChild(this.currentStreamingElement);
+        this._aiTarget().appendChild(this.currentStreamingElement);
         
         // Get content div for streaming
         this.currentStreamingContent = this.currentStreamingElement.querySelector('.streaming-text');
@@ -1108,6 +1194,7 @@ class LiveInterviewUI {
     // Finalize streaming response
     finalizeStreamingResponse(metadata = {}) {
         console.log('✅ Finalizing real-time streaming...');
+        window.setLiveStatus?.('Listening');
         
         if (this.currentStreamingElement) {
             // Mark as complete (this will re-enable text selection via CSS)
@@ -1420,6 +1507,8 @@ class LiveInterviewUI {
         this.currentInterviewerElement = null;
         this.currentCandidateElement = null;
         this.currentAIElement = null;
+        this.interviewerUtterance = '';
+        this.candidateUtterance = '';
         this.currentStreamingElement = null;
         this.currentStreamingContent = null;
         this.isStreaming = false;
@@ -1460,6 +1549,11 @@ class LiveInterviewUI {
     handleMuteStateChange(status) {
         this.updateMuteButton(status.microphone);
         this.showActivity(); // Re-evaluates the activity indicator text
+        if (muteManager.isUniversallyMuted()) {
+            window.setLiveStatus?.('Paused', true);
+        } else {
+            window.setLiveStatus?.('Listening');
+        }
     }
 
     // Update mute button appearance

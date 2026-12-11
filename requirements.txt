@@ -1,17 +1,21 @@
-pywebview[winforms]
-pywin32
-fastapi
-uvicorn[standard]
-pydantic-settings
-openai
+# Runtime dependencies. Ranges are intentional: the app supports Python 3.9+
+# on Windows and the macOS port on its own branch. Pin exact versions in a
+# deployment if you need fully reproducible installs.
+pywebview[winforms]>=5.0,<7
+pywin32>=306
+fastapi>=0.110,<1
+uvicorn[standard]>=0.29,<1
+pydantic-settings>=2.2,<3
+openai>=1.0,<4
 deepgram-sdk==3.*
-requests
-httpx
-orjson
-aiofiles
-pynput
-python-dotenv
-Pillow
+requests>=2.31,<3
+httpx>=0.27,<1
+orjson>=3.9,<4
+aiofiles>=23.0,<26
+pynput>=1.7,<2
+python-dotenv>=1.0,<2
+Pillow>=10.0,<14
 
+# Windows WASAPI loopback capture for prompt-free system audio.
 pyaudiowpatch==0.2.12.9
-numpy>=1.26
+numpy>=1.26,<3

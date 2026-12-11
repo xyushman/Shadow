@@ -7,7 +7,7 @@ import { devLog } from './config.js';
 class MuteManager {
     constructor() {
         // --- State Properties ---
-        this._isMicrophoneMuted = true; // Traditional microphone mute (input to app)
+        this._isMicrophoneMuted = false; // Traditional microphone mute (input to app)
         this._isUniversallyMuted = false; // System-wide pause for all audio processing
 
         // --- Event Handling ---

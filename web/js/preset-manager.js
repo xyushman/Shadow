@@ -72,17 +72,20 @@ class PresetManager {
                     background: rgba(0, 0, 0, 0.9);
                     border: 1px solid var(--border-color, #333);
                     border-radius: 6px;
-                    padding: 8px 12px;
-                    margin-left: 12px;
+                    padding: 4px 8px;
+                    margin-left: 6px;
                     backdrop-filter: blur(10px);
-                    min-width: 200px;
+                    min-width: 0;
+                    max-width: 190px;
+                    flex: 0 1 auto;
+                    overflow: hidden;
                 }
                 
                 .preset-header {
                     display: flex;
                     align-items: center;
-                    gap: 8px;
-                    margin-bottom: 4px;
+                    gap: 6px;
+                    margin-bottom: 2px;
                 }
                 
                 .preset-label {
@@ -118,21 +121,27 @@ class PresetManager {
                 }
                 
                 .preset-name {
-                    font-size: 12px;
+                    font-size: 11px;
                     font-weight: 600;
                     color: #ffffff;
+                    white-space: nowrap;
+                    overflow: hidden;
+                    text-overflow: ellipsis;
+                    max-width: 170px;
                 }
                 
                 .preset-provider {
-                    font-size: 10px;
+                    font-size: 9px;
                     color: #757575;
                     font-family: 'Monaco', 'Menlo', 'Ubuntu Mono', monospace;
+                    white-space: nowrap;
+                    overflow: hidden;
+                    text-overflow: ellipsis;
+                    max-width: 170px;
                 }
                 
                 .preset-hotkeys {
-                    margin-top: 4px;
-                    border-top: 1px solid rgba(255, 255, 255, 0.1);
-                    padding-top: 4px;
+                    display: none;
                 }
                 
                 .hotkey-hint {
@@ -273,6 +282,7 @@ class PresetManager {
         if (presetNameElement) {
             presetNameElement.textContent = presetInfo.description || 'Unknown';
             presetNameElement.className = `preset-name preset-${presetInfo.key}`;
+            presetNameElement.title = `${presetInfo.provider} — ${presetInfo.model}`;
         }
         
         if (presetProviderElement) {

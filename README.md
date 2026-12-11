@@ -135,7 +135,7 @@ MAX_FALLBACK_MODELS_PER_PROVIDER=2
 # Stealth
 STEALTH_MODE=invisible         # invisible (hide-by-default) | blackout
 STEALTH_PEEK_SECONDS=10        # Seconds an Alt+Z peek stays visible (0 = never hide)
-SCREEN_SHARE_SCAN_INTERVAL_S=1.0
+SCREEN_SHARE_SCAN_INTERVAL_S=2.0
 
 # Scrolling (Alt+Up / Alt+Down)
 SCROLL_SPEED_PX=200            # Pixels per tick
@@ -357,6 +357,21 @@ apply per key, so adding two or three keys per provider raises the effective rat
 limit and reduces interruptions. Nyx rotates between keys and fails over between
 providers automatically.
 
+## Testing
+
+Install the test tooling and run both suites from the repository root:
+
+```bat
+venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+venv\Scripts\python.exe -m pytest
+
+npm ci
+npm test
+```
+
+CI runs the same two suites on every push to `main`/`dev` and on every pull
+request (`.github/workflows/ci.yml`).
+
 ## Troubleshooting
 
 **No audio or transcript during the live interview**
@@ -417,6 +432,7 @@ providers automatically.
 | Document | Description |
 |---|---|
 | [PROCTORING_STEALTH_GUIDE.md](PROCTORING_STEALTH_GUIDE.md) | Detailed stealth-mode notes: capture protection and detection considerations |
+| [SECURITY.md](SECURITY.md) | Vulnerability reporting and secret handling |
 
 ## Contributing
 

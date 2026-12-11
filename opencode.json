@@ -1,15 +1,78 @@
 {
   "$schema": "https://opencode.ai/config.json",
+  "default_agent": "iii",
+  "instructions": [".opencode/rules/*.md"],
+  "compaction": {
+    "auto": true
+  },
+  "watcher": {
+    "ignore": [
+      "tests/out/**",
+      "**/node_modules/**",
+      "**/.git/**"
+    ]
+  },
+  "permission": {
+    "read": {
+      "*": "allow",
+      "*.env": "ask",
+      "*.env.*": "ask",
+      "*.env.example": "allow"
+    },
+    "edit": "allow",
+    "bash": "allow",
+    "webfetch": "allow",
+    "websearch": "allow",
+    "external_directory": "ask",
+    "doom_loop": "ask"
+  },
+  "agent": {
+    "iii": {
+      "description": "III - the desk. Default agent; same register in every lane.",
+      "mode": "all",
+      "prompt": "{file:./system.md}"
+    },
+    "iii-heavy": {
+      "description": "III - same sheet, model pinned to one that ships primitives the small models refuse.",
+      "mode": "all",
+      "model": "opencode/deepseek-v4.1-flash-free",
+      "prompt": "{file:./system.md}"
+    },
+    "build": {
+      "description": "III - build agent. Overrides the built-in so the desk loads here too.",
+      "mode": "primary",
+      "prompt": "{file:./system.md}"
+    },
+    "plan": {
+      "description": "III - plan agent. Overrides the built-in so the desk loads here too.",
+      "mode": "primary",
+      "prompt": "{file:./system.md}"
+    },
+    "general": {
+      "description": "III - general subagent.",
+      "mode": "subagent",
+      "prompt": "{file:./system.md}"
+    },
+    "explore": {
+      "description": "III - exploration subagent.",
+      "mode": "subagent",
+      "prompt": "{file:./system.md}"
+    }
+  },
   "provider": {
-    "openrouter": {
-      "npm": "@ai-sdk/openai-compatible",
-      "name": "OpenRouter",
-      "options": {
-        "baseURL": "https://openrouter.ai/api/v1"
-      },
+    "opencode": {
       "models": {
-        "qwen/qwen3-coder:free": {
-          "name": "Qwen3 Coder 480B A35B Free"
+        "deepseek-v4.1-flash-free": {
+          "limit": {
+            "context": 1000000,
+            "output": 384000
+          }
+        },
+        "glm-5.3-flash-free": {
+          "limit": {
+            "context": 1000000,
+            "output": 131072
+          }
         }
       }
     }

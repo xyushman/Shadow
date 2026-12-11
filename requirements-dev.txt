@@ -1,0 +1,4 @@
+# Test and development tooling. Not required to run Nyx.
+-r requirements.txt
+pytest>=8,<10
+ruff>=0.6,<1

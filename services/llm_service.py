@@ -8,7 +8,8 @@ from core.config import settings
 from core.key_utils import usable_keys
 from core.paths import config_path
 from core.prompts import get_interview_answer_prompt, get_quick_response_prompt
-from core.retry_utils import is_rate_limit_error, cooldown_seconds
+from core.retry_utils import (is_rate_limit_error, cooldown_seconds, is_auth_error,
+                              is_payment_error, is_model_error, is_transient_error)
 from services.context_manager import PersistentContextManager
 import threading
 
@@ -37,17 +38,38 @@ class LLMManager:
         self._key_index = 0
         self._key_lock = threading.Lock()
         self._request_count = 0
-        # key index -> monotonic time until which the key should be skipped
+        # key index -> monotonic time until which the key should be skipped.
+        # Cooldowns are per model: a daily quota on a premium model says
+        # nothing about the lite models, which have their own budget.
         self._key_cooldowns: Dict[int, float] = {}
-        
+        # A 401/402/403 is not a transient rate limit: the key is wrong or the
+        # account is out of credit. Retrying it on every question wastes the
+        # user's time, so the whole provider is parked for a few minutes.
+        self._disabled_until: float = 0.0
+        self._auth_error: Optional[str] = None
+
         try:
-            self.client = AsyncOpenAI(base_url=base_url, api_key=self.api_key)
+            self.client = self._make_client(self.api_key)
             print(f"✅ LLMManager initialized for: {self.provider_name} - {self.model_name} ({len(self.api_keys)} keys available)")
         except Exception as e:
             self.client = None
             self.is_healthy = False
             self.last_error = str(e)
             print(f"❌ CRITICAL: Failed to initialize LLMManager for {self.provider_name}: {e}")
+
+    def _make_client(self, api_key: str) -> AsyncOpenAI:
+        """Client with the SDK's own retry/backoff disabled.
+
+        The SDK retries a 429 twice before raising, which added seconds per key
+        to every answer. Rotation and cooldown are handled here instead, so the
+        SDK must fail fast and let the next key try immediately.
+        """
+        return AsyncOpenAI(
+            base_url=self.base_url,
+            api_key=api_key,
+            max_retries=0,
+            timeout=max(5.0, settings.LLM_TIMEOUT_S) + 2.0,
+        )
 
     def _rotate_key(self):
         """Rotate to the next API key using round-robin."""
@@ -56,7 +78,7 @@ class LLMManager:
         with self._key_lock:
             self._key_index = (self._key_index + 1) % len(self.api_keys)
             self.api_key = self.api_keys[self._key_index]
-            self.client = AsyncOpenAI(base_url=self.base_url, api_key=self.api_key)
+            self.client = self._make_client(self.api_key)
             self._request_count += 1
             print(f"🔑 Key rotation [{self.provider_name}]: using key index {self._key_index}/{len(self.api_keys)}")
 
@@ -67,7 +89,7 @@ class LLMManager:
         with self._key_lock:
             self._key_index = index
             self.api_key = self.api_keys[index]
-            self.client = AsyncOpenAI(base_url=self.base_url, api_key=self.api_key)
+            self.client = self._make_client(self.api_key)
 
     def _next_available_key_index(self) -> int:
         """Next key index (round-robin) that is not currently cooling down."""
@@ -81,9 +103,25 @@ class LLMManager:
         return (self._key_index + 1) % count
 
     def has_available_key(self) -> bool:
-        """True when at least one key is not currently rate-limited."""
+        """True when at least one key is not cooling down and the provider works."""
+        if time.monotonic() < self._disabled_until:
+            return False
         now = time.monotonic()
         return any(self._key_cooldowns.get(i, 0.0) <= now for i in range(len(self.api_keys)))
+
+    def _disable_provider(self, exc: Exception, reason: str = "invalid key"):
+        """Park the whole provider after an auth/payment failure.
+
+        Rotating keys cannot help when the key itself is rejected, and retrying
+        it adds a failed round-trip to every question. Five minutes is long
+        enough to stop the bleeding, short enough that a corrected key is
+        picked up without a restart.
+        """
+        self._disabled_until = time.monotonic() + 300.0
+        self._auth_error = f"{reason}: {str(exc)[:120]}"
+        self.is_healthy = False
+        self.last_error = self._auth_error
+        print(f"🚫 {self.provider_name}/{self.model_name} disabled for 5 min — {self._auth_error}")
 
     def _cool_down_current_key(self, exc: Exception, attempt: int):
         wait = cooldown_seconds(exc, attempt)
@@ -173,7 +211,10 @@ class LLMManager:
         # Try all available keys. Rate-limited keys are put on cooldown and
         # skipped; if every key is cooling down the call fails fast so the
         # caller can fall back to another model/provider instead of sleeping.
-        max_attempts = max(len(self.api_keys), 1)
+        # Try a capped number of keys. Five 429s at ~300 ms each is a second of
+        # dead air before the fallback model even starts; two keys is enough to
+        # prove the account is limited. Round-robin moves the next request on.
+        max_attempts = max(1, min(len(self.api_keys), settings.KEY_ATTEMPTS_PER_REQUEST))
         last_error = None
         rate_limited = False
 
@@ -254,6 +295,23 @@ class LLMManager:
             except Exception as e:
                 last_error = e
                 err_str = str(e)[:100]
+                if is_auth_error(e):
+                    self._disable_provider(e, "key rejected")
+                    break
+                if is_payment_error(e):
+                    self._disable_provider(e, "no credit")
+                    break
+                if is_model_error(e):
+                    # Same 404 on every key: the model is not served here.
+                    self._disable_provider(e, "model unavailable")
+                    break
+                if is_transient_error(e):
+                    # Host is overloaded. Park this model briefly; another
+                    # model on the same account is the fast path.
+                    self._disabled_until = time.monotonic() + 15.0
+                    self._auth_error = f"transient: {str(e)[:80]}"
+                    print(f"🌩️ {self.provider_name}/{self.model_name} parked 15 s — {str(e)[:80]}")
+                    break
                 if is_rate_limit_error(e):
                     rate_limited = True
                     self._cool_down_current_key(e, attempt + 1)
@@ -268,8 +326,11 @@ class LLMManager:
         self.last_error = str(last_error)
         self.error_count += 1
         if rate_limited:
+            # Every key was 429: leave the model parked for one question cycle
+            # so the next answer does not repeat the same five failing calls.
+            self._disabled_until = time.monotonic() + 20.0
             error_msg = (f"Rate limit reached for {self.provider_name} ({self.model_name}). "
-                         f"All {max_attempts} key(s) are cooling down.")
+                         f"Tried {max_attempts} key(s).")
             print(f"⏳ ALL KEYS RATE LIMITED: {self.provider_name}-{self.model_name}")
         else:
             error_msg = f"All {max_attempts} keys failed for {self.provider_name}. Last error: {str(last_error)[:100]}"
@@ -320,6 +381,11 @@ class MultiLLMManager:
         # selected model is rate-limited (e.g. Gemini 3.8 Flash's low RPD).
         self.model_fallbacks: Dict[str, List[LLMManager]] = {}
         self._provider_configs: Dict[str, Dict[str, Any]] = {}
+        # preset key -> (model name, monotonic time) that most recently
+        # answered after the selected model was rate-limited. Tried first for
+        # ten minutes so the app does not probe a known-exhausted model on
+        # every question.
+        self.preferred_fallback: Dict[str, Tuple[str, float]] = {}
         
     def load_configuration(self, primary_config: Dict[str, str], secondary_config: Optional[Dict[str, str]] = None):
         """Load primary and optional secondary configurations"""
@@ -357,7 +423,7 @@ class MultiLLMManager:
                 api_key=primary_provider_config.get("apiKey", ""),
                 model_name=primary_model_config["modelName"],
                 request_params=primary_model_config.get("requestParams"),
-                api_keys=primary_provider_config.get("apiKeys")
+                api_keys=primary_provider_config.get("apiKeys"),
             )
             self.providers["primary"].set_context_manager(self.shared_context)
             
@@ -382,7 +448,7 @@ class MultiLLMManager:
                         api_key=secondary_provider_config.get("apiKey", ""),
                         model_name=secondary_model_config["modelName"],
                         request_params=secondary_model_config.get("requestParams"),
-                        api_keys=secondary_provider_config.get("apiKeys")
+                        api_keys=secondary_provider_config.get("apiKeys"),
                     )
                     self.providers["secondary"].set_context_manager(self.shared_context)
                     
@@ -455,7 +521,7 @@ class MultiLLMManager:
                     api_key=provider_config.get("apiKey", ""),
                     model_name=model_name,
                     request_params=request_params,
-                    api_keys=provider_config.get("apiKeys")
+                    api_keys=provider_config.get("apiKeys"),
                 )
                 manager.set_context_manager(self.shared_context)
                 managers.append(manager)
@@ -512,6 +578,7 @@ class MultiLLMManager:
         
         old_preset = self.active_preset_key
         self.active_preset_key = preset_key
+        self.preferred_fallback.pop(preset_key, None)
         
         preset_info = self.get_current_preset_info()
         print(f"🔄 Switched from {old_preset} to {preset_key} ({preset_info['description']})")
@@ -601,9 +668,22 @@ class MultiLLMManager:
             preset_order = list(self.providers.keys())
 
         original_preset = self.active_preset_key
-        stream_used = False
         saw_rate_limit = False
         timed_out = False
+        # True once any token reached the client. A candidate that failed before
+        # emitting anything leaves the UI on "Thinking...", so the next provider
+        # is still allowed to stream its first token instead of waiting for the
+        # whole answer.
+        chunks_emitted = False
+
+        if stream_callback is not None:
+            async def counting_callback(chunk: str, chunk_type: str):
+                nonlocal chunks_emitted
+                if chunk:
+                    chunks_emitted = True
+                return await stream_callback(chunk, chunk_type)
+        else:
+            counting_callback = None
 
         for preset_key in preset_order:
             if deadline - time.monotonic() <= 3.0:
@@ -611,32 +691,74 @@ class MultiLLMManager:
                 break
             manager = self.providers[preset_key]
 
-            # Build the attempt order for this preset: selected model first
-            # (unless every key is cooling down), then alternate models.
+            # Build the attempt order for this preset. If a fallback model
+            # answered recently, try it first so a known-exhausted primary does
+            # not cost a 429 round-trip on every question. Otherwise use the
+            # selected model, then alternates ordered for speed and quota.
             candidates: List[Tuple[LLMManager, bool]] = []
+            preferred = self.preferred_fallback.get(preset_key)
+            preferred_name = None
+            if preferred:
+                name, stamped = preferred
+                if time.monotonic() - stamped < 600:
+                    preferred_name = name
+                else:
+                    self.preferred_fallback.pop(preset_key, None)
+
+            if preferred_name:
+                for fallback in self.model_fallbacks.get(preset_key, []):
+                    if fallback.model_name == preferred_name and fallback.has_available_key():
+                        candidates.append((fallback, True))
+                        break
+
             if manager.has_available_key():
                 candidates.append((manager, False))
             else:
-                print(f"⏭️ Skipping {manager.provider_name}/{manager.model_name} — all keys rate limited")
+                print(f"⏭️ Skipping {manager.provider_name}/{manager.model_name} — unavailable or cooling down")
 
-            for fallback in self.model_fallbacks.get(preset_key, [])[:settings.MAX_FALLBACK_MODELS_PER_PROVIDER]:
-                if fallback.has_available_key():
-                    candidates.append((fallback, True))
+            fallbacks = [f for f in self.model_fallbacks.get(preset_key, []) if f.has_available_key()]
 
+            def _fallback_rank(fallback: LLMManager):
+                name = fallback.model_name.lower()
+                if preferred_name and fallback.model_name == preferred_name:
+                    return 0
+                if "lite" in name:
+                    return 1
+                if "flash" in name:
+                    return 2
+                if "argon" in name or "-pro" in name:
+                    return 4
+                return 3
+
+            fallbacks.sort(key=_fallback_rank)
+            for fallback in fallbacks:
+                if any(existing is fallback for existing, _ in candidates):
+                    continue
+                if len([1 for _, is_fb in candidates if is_fb]) >= settings.MAX_FALLBACK_MODELS_PER_PROVIDER:
+                    break
+                candidates.append((fallback, True))
+
+            streaming_possible = not chunks_emitted
             for candidate, is_model_fallback in candidates:
                 if deadline - time.monotonic() <= 2.0:
                     timed_out = True
                     break
-                callback = stream_callback if (not stream_used and not is_model_fallback) else None
+                callback = counting_callback if streaming_possible else None
+                streaming_possible = False
                 answer, result_info = await candidate.get_ai_answer(
                     question, callback, response_style, add_to_context=False, deadline=deadline
                 )
                 if result_info.get("error") == "timeout":
                     timed_out = True
-                stream_used = True
 
                 if result_info.get("success"):
                     self.active_preset_key = preset_key
+                    if is_model_fallback:
+                        # Remember the model that actually had quota so the
+                        # next question does not retry a known-exhausted one.
+                        self.preferred_fallback[preset_key] = (candidate.model_name, time.monotonic())
+                    else:
+                        self.preferred_fallback.pop(preset_key, None)
                     info = self.get_current_preset_info()
                     if is_model_fallback:
                         info = {
@@ -703,19 +825,48 @@ class MultiLLMManager:
 
 # --- Standalone Verification Function ---
 
+async def verify_provider_detail(base_url: str, api_key: str, model_name: str) -> Dict[str, Any]:
+    """Check one key and say *why* it failed, not just that it did.
+
+    The settings panel showed a bare "Failed" for a wrong key and for an
+    account with no credit alike. The reason is what tells the user whether to
+    paste a new key or top up the account.
+    """
+    import httpx
+
+    try:
+        # max_retries=0 and trust_env=False: SDK retries turned a definite 401
+        # into a 20 s wait, and a malformed NO_PROXY entry made httpx raise
+        # before the request was sent. Both looked like a dead key.
+        temp_client = AsyncOpenAI(
+            base_url=base_url,
+            api_key=api_key,
+            max_retries=0,
+            http_client=httpx.AsyncClient(trust_env=False, timeout=8.0),
+        )
+        await asyncio.wait_for(temp_client.models.list(), timeout=10.0)
+        print(f"OK connection to {base_url} with model {model_name} is valid.")
+        return {"success": True, "reason": "ok"}
+    except asyncio.TimeoutError:
+        print(f"TIMEOUT: connection to {base_url} timed out")
+        return {"success": False, "reason": "timeout",
+                "detail": "Provider did not answer within 10 s."}
+    except APIStatusError as e:
+        print(f"ERROR: API key verification failed for {base_url}. Status: {e.status_code}")
+        if e.status_code in (401, 403):
+            reason = "invalid_key"
+        elif e.status_code == 402:
+            reason = "no_credit"
+        else:
+            reason = f"http_{e.status_code}"
+        return {"success": False, "reason": reason, "status": e.status_code,
+                "detail": str(e)[:200]}
+    except Exception as e:
+        print(f"ERROR: verification error for {base_url}: {e}")
+        return {"success": False, "reason": "connection_error", "detail": str(e)[:200]}
+
+
 async def verify_provider_connection(base_url: str, api_key: str, model_name: str) -> bool:
     """Verifies a connection to an AI provider without creating a full manager instance."""
-    try:
-        temp_client = AsyncOpenAI(base_url=base_url, api_key=api_key)
-        await asyncio.wait_for(temp_client.models.list(), timeout=20.0)
-        print(f"✅ Connection to {base_url} with model {model_name} is valid.")
-        return True
-    except asyncio.TimeoutError:
-        print(f"⏱️ TIMEOUT: Connection to {base_url} timed out")
-        return False
-    except APIStatusError as e:
-        print(f"❌ ERROR: API key verification failed for {base_url}. Status: {e.status_code}")
-        return False
-    except Exception as e:
-        print(f"❌ ERROR: An unexpected error occurred during provider verification for {base_url}: {e}")
-        return False
+    result = await verify_provider_detail(base_url, api_key, model_name)
+    return bool(result.get("success"))

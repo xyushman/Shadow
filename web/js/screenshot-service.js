@@ -17,6 +17,7 @@ class ScreenshotService {
         this.screenshotQueue = [];
         this.maxScreenshots = DEFAULT_MAX_SCREENSHOTS;
         this.isCapturing = false;
+        this.processing = false;
         this.visionConfig = null;
         this.programmingLanguages = [];
         
@@ -490,6 +491,9 @@ class ScreenshotService {
     
     // Vision processing methods
     async processQueue() {
+        if (this.processing) {
+            return;
+        }
         if (this.screenshotQueue.length === 0) {
             this.showNotification('❌ No Screenshots', 'Take some screenshots first', 'error');
             return;
@@ -500,6 +504,7 @@ class ScreenshotService {
             return;
         }
         
+        this.processing = true;
         const processBtn = document.getElementById('process-queue-btn');
         if (processBtn) {
             processBtn.disabled = true;
@@ -530,11 +535,14 @@ class ScreenshotService {
             if (!shouldKeepScreenshotQueue(result)) {
                 this.clearQueue(true);
             }
+            return result;
             
         } catch (error) {
             console.error('❌ Vision processing error:', error);
             this.showNotification('❌ Processing Error', error.message, 'error');
+            return { success: false, error: error.message };
         } finally {
+            this.processing = false;
             if (processBtn) {
                 processBtn.disabled = false;
                 processBtn.textContent = `Process (${this.screenshotQueue.length})`;
@@ -709,7 +717,10 @@ class ScreenshotService {
     }
     
     isReady() {
-        return !!this.visionConfig && this.programmingLanguages.length > 0;
+        // Languages are optional: the prompt falls back to a sensible default,
+        // and OCR does not need them. Requiring them blocked OA screenshots
+        // for anyone who left the language picker empty.
+        return !!this.visionConfig;
     }
 }
 

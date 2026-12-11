@@ -2,7 +2,6 @@
 # Advanced AI prompt engineering system for interview coaching
 
 from core.config import settings
-from typing import Dict, List, Optional
 
 from services.context_manager import PersistentContextManager
 
@@ -72,7 +71,8 @@ def _compact_answer_prompt(question: str, context_manager: PersistentContextMana
 
     parts = [
         "You are helping a candidate answer a live interview question. "
-        "Give a direct, accurate answer they can speak aloud or reuse."
+        "Give a direct, accurate answer they can speak aloud or reuse. "
+        "Keep a professional, neutral register; no filler."
     ]
 
     style_key = (response_style or '').lower()
@@ -84,10 +84,17 @@ def _compact_answer_prompt(question: str, context_manager: PersistentContextMana
         parts.append("CANDIDATE PROFILE:\n" + profile)
 
     mode_hints = {
-        'amazon_oa': "Amazon OA: coding plus Leadership Principles questions.",
-        'infosys_oa': "Infosys OA: coding only.",
-        'tcs_oa': "TCS OA: aptitude plus coding.",
-        'all_oa': "General OA: adapt to the question format.",
+        'live_interview': "Live interview: answer as the candidate, professional and ready to speak aloud.",
+        'adaptive': "Adaptive session: identify the question type and answer in that format.",
+        'coding_assessment': "Coding assessment: optimal solution, complexity, edge cases.",
+        'behavioral_interview': "Behavioral interview: STAR structure, concrete ownership and impact.",
+        'system_design': "System design: requirements, components, data flow, scale, trade-offs.",
+        'mixed_assessment': "Mixed assessment: cover each format the question uses.",
+        # Legacy values kept so saved profiles keep working.
+        'amazon_oa': "Coding plus leadership-principle questions.",
+        'infosys_oa': "Coding only.",
+        'tcs_oa': "Aptitude plus coding.",
+        'all_oa': "General assessment: adapt to the question format.",
     }
     hint = mode_hints.get(persistent.get('interview_type', 'live_interview'))
     if hint:
@@ -218,11 +225,16 @@ ACCURACY (ANTI-HALLUCINATION):
     interview_type = persistent_context.get('interview_type', 'live_interview')
     mode_instructions = {
         'live_interview': "Live spoken interview: conversational, first-person, concise but complete, ready to speak aloud.",
-        'auto': "Adaptive mode: detect the question type (behavioral/technical/coding/MCQ) and respond accordingly.",
-        'amazon_oa': "Amazon Online Assessment: coding problems (DSA) PLUS work-style / Leadership Principles situational judgment. For coding, provide optimal Java/Python solution with complexity; for work-style, pick the option best aligned with Amazon's Leadership Principles (Customer Obsession, Ownership, Bias for Action, etc.) and justify.",
-        'infosys_oa': "Infosys Online Assessment: coding only. Provide clean, correct code in the chosen language with edge cases and complexity. No behavioral content.",
-        'tcs_oa': "TCS Online Assessment: aptitude (quantitative/logical/verbal) PLUS coding. Solve aptitude step-by-step; for coding provide correct, efficient solution.",
-        'all_oa': "Comprehensive Online Assessment combining ALL formats: algorithmic coding (DSA), technical MCQs (OS/DBMS/CN/OOP), cognitive aptitude & reasoning, development/project-based tasks, system administration/infrastructure, and situational judgment/behavioral. Adapt the response to whichever format the question represents, and cover multiple formats when mixed.",
+        'adaptive': "Adaptive session: detect the question type (behavioral, technical, coding, or design) and answer in that format.",
+        'coding_assessment': "Coding assessment: provide the optimal solution with complexity analysis and edge cases. State the approach, then the code.",
+        'behavioral_interview': "Behavioral interview: answer in STAR structure with a concrete situation, the candidate's own action, and a measurable result.",
+        'system_design': "System design: clarify requirements, propose components, walk the data flow, address scale and failure modes, and name trade-offs.",
+        'mixed_assessment': "Mixed assessment: identify whether the prompt is coding, behavioral, design, or a combination, and answer each part in its own format.",
+        # Legacy values kept so a saved onboarding profile still answers correctly.
+        'amazon_oa': "Coding assessment plus work-style questions. For coding, give the optimal solution with complexity; for work-style, choose the option best aligned with the employer's published principles and justify.",
+        'infosys_oa': "Coding assessment: clean, correct code in the chosen language with edge cases and complexity. No behavioral content.",
+        'tcs_oa': "Aptitude plus coding. Solve aptitude step by step; for coding give a correct, efficient solution.",
+        'all_oa': "Mixed assessment covering coding, technical fundamentals, aptitude, and situational judgment. Adapt to the format of the question.",
     }
     if interview_type in mode_instructions:
         prompt_parts.append("🎯 SESSION MODE:")

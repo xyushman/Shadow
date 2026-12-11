@@ -128,7 +128,7 @@ class AnswerFailureTests(unittest.IsolatedAsyncioTestCase):
         async def initialize(*args, **kwargs):
             return health
 
-        async def noop():
+        async def noop(*args, **kwargs):
             return None
 
         session.initialize_managers = initialize
@@ -181,8 +181,8 @@ class LatencyConfigTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(answer, "ok")
         self.assertEqual(captured["max_tokens"], 1234)
 
-    async def test_transcript_settle_uses_configured_delay(self):
-        session, _ = self.make_session()
+    async def test_final_segment_settles_before_answering(self):
+        session, sent = self.make_session()
         delays = []
 
         async def fake_sleep(seconds):
@@ -191,11 +191,121 @@ class LatencyConfigTests(unittest.IsolatedAsyncioTestCase):
         with mock.patch.object(config_module.settings, "TRANSCRIPT_SETTLE_MS", 250), \
                 mock.patch.object(sm.asyncio, "sleep", fake_sleep):
             await session.on_transcript({
-                "transcript": "question", "speaker": 0, "is_final": True
+                "transcript": "What is REST?", "speaker": 0, "is_final": True,
+                "speech_final": True,
+            })
+            self.assertEqual(delays, [])
+            await session.silence_timer
+
+        self.assertEqual(delays, [0.35])
+        self.assertTrue(any(t == "interviewer_utterance_end" for t, _ in sent))
+
+    async def test_bare_statement_waits_for_more_speech(self):
+        session, _ = self.make_session()
+
+        await session.on_transcript({
+            "transcript": "The candidate should be ready.",
+            "speaker": 0, "is_final": True, "speech_final": True,
+        })
+
+        self.assertIsNone(session.silence_timer)
+
+    async def test_one_word_reaction_is_not_answered(self):
+        session, _ = self.make_session()
+
+        await session.on_transcript({
+            "transcript": "What?", "speaker": 0, "is_final": True,
+            "speech_final": True,
+        })
+
+        self.assertIsNone(session.silence_timer)
+
+    async def test_filler_prefixed_instruction_is_answered(self):
+        session, _ = self.make_session()
+        delays = []
+
+        async def fake_sleep(seconds):
+            delays.append(seconds)
+
+        with mock.patch.object(sm.asyncio, "sleep", fake_sleep):
+            await session.on_transcript({
+                "transcript": "So, tell me about yourself.",
+                "speaker": 0, "is_final": True, "speech_final": True,
             })
             await session.silence_timer
 
-        self.assertEqual(delays, [0.25])
+        self.assertEqual(delays, [0.8])
+
+    async def test_utterance_end_shortens_the_pending_wait(self):
+        session, _ = self.make_session()
+        delays = []
+
+        async def fake_sleep(seconds):
+            delays.append(seconds)
+
+        with mock.patch.object(sm.asyncio, "sleep", fake_sleep):
+            await session.on_transcript({
+                "transcript": "What is REST?", "speaker": 0, "is_final": True,
+                "speech_final": True,
+            })
+            self.assertEqual(delays, [])
+            pending = session.silence_timer
+            await session.on_utterance_end()
+            self.assertIsNot(pending, session.silence_timer)
+            await session.silence_timer
+
+        self.assertEqual(delays, [0.15])
+
+    async def test_non_question_speech_is_not_answered(self):
+        session, sent = self.make_session()
+        session.state["auto_mode_enabled"] = True
+        answered = []
+
+        async def fake_answer(*args, **kwargs):
+            answered.append(args)
+            return "answer", {}
+
+        session._answer_question = fake_answer
+
+        async def fake_sleep(_seconds):
+            return None
+
+        with mock.patch.object(sm.asyncio, "sleep", fake_sleep):
+            await session.on_transcript({
+                "transcript": "But with time, they could find that bliss together.",
+                "speaker": 0, "is_final": True, "speech_final": True,
+            })
+            await session._process_aggregated_transcript()
+
+        self.assertEqual(session.transcript_buffer, "")
+        self.assertEqual(answered, [])
+        self.assertTrue(any(t == "interviewer_utterance_end" for t, _ in sent))
+
+    async def test_question_forms_are_recognized(self):
+        prompts = [
+            "What is a race condition?",
+            "Tell me about a time you disagreed with a teammate.",
+            "Explain how a hash table handles collisions.",
+            "Given an array of integers, return the two sum.",
+            "Why should we hire you",
+            "So, tell me about yourself.",
+            "Now walk me through your resume.",
+            "What's the difference between a process and a thread?",
+        ]
+        noise = [
+            "Emilia.",
+            "Having beheld an unthinkable present,",
+            "But with time, they could find that bliss together.",
+            "They won't.",
+            "There is a difference between the two.",
+            "An example of this pattern is a mutex.",
+            "What?",
+            "Why?",
+        ]
+        for text in prompts:
+            self.assertTrue(sm.InterviewSession._looks_like_prompt(text), text)
+        for text in noise:
+            self.assertFalse(sm.InterviewSession._looks_like_prompt(text), text)
 
 
 if __name__ == "__main__":

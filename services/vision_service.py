@@ -1,6 +1,5 @@
 import orjson
 import asyncio
-import base64
 import hashlib
 import threading
 import time
@@ -10,7 +9,8 @@ from openai import AsyncOpenAI, APIStatusError
 from core.config import settings
 from core.key_utils import usable_keys
 from core.paths import config_path
-from core.retry_utils import is_rate_limit_error, cooldown_seconds
+from core.retry_utils import (is_rate_limit_error, cooldown_seconds, is_auth_error,
+                              is_payment_error, is_model_error, is_transient_error)
 
 
 def dedupe_screenshots(screenshots: List[Any]) -> List[Any]:
@@ -55,15 +55,28 @@ class VisionManager:
         self._request_count = 0
         # key index -> monotonic time until which the key should be skipped
         self._key_cooldowns: Dict[int, float] = {}
-        
+        # Auth/payment failures are permanent until the config changes; park the
+        # provider so every screenshot does not retry a dead key.
+        self._disabled_until: float = 0.0
+        self._auth_error: Optional[str] = None
+
         try:
-            self.client = AsyncOpenAI(base_url=base_url, api_key=self.api_key)
+            self.client = self._make_client(self.api_key)
             print(f"✅ VisionManager initialized for: {self.provider_name} - {self.model_name} ({len(self.api_keys)} keys available)")
         except Exception as e:
             self.client = None
             self.is_healthy = False
             self.last_error = str(e)
             print(f"❌ CRITICAL: Failed to initialize VisionManager for {self.provider_name}: {e}")
+
+    def _make_client(self, api_key: str) -> AsyncOpenAI:
+        """Client that fails fast: rotation/cooldown is handled by this class."""
+        return AsyncOpenAI(
+            base_url=self.base_url,
+            api_key=api_key,
+            max_retries=0,
+            timeout=max(5.0, settings.VISION_TIMEOUT_S) + 2.0,
+        )
 
     def _rotate_key(self):
         """Rotate to the next API key using round-robin."""
@@ -72,7 +85,7 @@ class VisionManager:
         with self._key_lock:
             self._key_index = (self._key_index + 1) % len(self.api_keys)
             self.api_key = self.api_keys[self._key_index]
-            self.client = AsyncOpenAI(base_url=self.base_url, api_key=self.api_key)
+            self.client = self._make_client(self.api_key)
             self._request_count += 1
             print(f"🔑 Vision key rotation [{self.provider_name}]: using key index {self._key_index}/{len(self.api_keys)}")
 
@@ -83,7 +96,7 @@ class VisionManager:
         with self._key_lock:
             self._key_index = index
             self.api_key = self.api_keys[index]
-            self.client = AsyncOpenAI(base_url=self.base_url, api_key=self.api_key)
+            self.client = self._make_client(self.api_key)
 
     def _next_available_key_index(self) -> int:
         """Next key index (round-robin) that is not currently cooling down."""
@@ -96,9 +109,19 @@ class VisionManager:
         return (self._key_index + 1) % count
 
     def has_available_key(self) -> bool:
-        """True when at least one key is not currently rate-limited."""
+        """True when the provider is not parked and at least one key is free."""
+        if time.monotonic() < self._disabled_until:
+            return False
         now = time.monotonic()
         return any(self._key_cooldowns.get(i, 0.0) <= now for i in range(len(self.api_keys)))
+
+    def _disable_provider(self, exc: Exception, reason: str = "invalid key"):
+        """Park the provider after a 401/402/403; retrying cannot fix it."""
+        self._disabled_until = time.monotonic() + 300.0
+        self._auth_error = f"{reason}: {str(exc)[:120]}"
+        self.is_healthy = False
+        self.last_error = self._auth_error
+        print(f"🚫 Vision {self.provider_name}/{self.model_name} disabled for 5 min — {self._auth_error}")
 
     def _cool_down_current_key(self, exc: Exception, attempt: int):
         wait = cooldown_seconds(exc, attempt)
@@ -181,7 +204,9 @@ class VisionManager:
         # Try all available keys. Rate-limited keys are put on cooldown and
         # skipped; if every key is cooling down the call fails fast so the
         # caller can fall back to another vision model/provider.
-        max_attempts = max(len(self.api_keys), 1)
+        # Same cap as the text path: stop sweeping keys once the account is
+        # clearly limited and let the model fallback take over.
+        max_attempts = max(1, min(len(self.api_keys), settings.KEY_ATTEMPTS_PER_REQUEST))
         last_error = None
         rate_limited = False
         timed_out = False
@@ -239,6 +264,20 @@ class VisionManager:
             except Exception as e:
                 last_error = e
                 err_str = str(e)[:100]
+                if is_auth_error(e):
+                    self._disable_provider(e, "key rejected")
+                    break
+                if is_payment_error(e):
+                    self._disable_provider(e, "no credit")
+                    break
+                if is_model_error(e):
+                    self._disable_provider(e, "model unavailable")
+                    break
+                if is_transient_error(e):
+                    self._disabled_until = time.monotonic() + 15.0
+                    self._auth_error = f"transient: {str(e)[:80]}"
+                    print(f"🌩️ Vision {self.provider_name}/{self.model_name} parked 15 s — {str(e)[:80]}")
+                    break
                 if isinstance(e, asyncio.TimeoutError):
                     timed_out = True
                 if is_rate_limit_error(e):
@@ -258,8 +297,9 @@ class VisionManager:
             error_msg = "Vision analysis timed out. Try again with fewer screenshots."
             print(f"⏱️ VISION TIMEOUT: {self.provider_name}-{self.model_name}")
         elif rate_limited:
+            self._disabled_until = time.monotonic() + 20.0
             error_msg = (f"Rate limit reached for vision model {self.provider_name} ({self.model_name}). "
-                         f"All {max_attempts} key(s) are cooling down.")
+                         f"Tried {max_attempts} key(s).")
             print(f"⏳ ALL VISION KEYS RATE LIMITED: {self.provider_name}-{self.model_name}")
         else:
             error_msg = f"All {max_attempts} vision keys failed for {self.provider_name}. Last error: {str(last_error)[:100]}"
@@ -295,6 +335,9 @@ class VisionService:
         self.active_vision_providers: Dict[str, VisionManager] = {}
         self.context_manager = None
         self._provider_configs: Dict[str, Dict[str, Any]] = {}
+        # Last (provider, model, timestamp) that answered, so a new screenshot
+        # does not re-walk providers that are known to reject the request.
+        self._last_good: Optional[Tuple[str, str, float]] = None
 
     def set_context_manager(self, context_manager):
         """Set the shared context manager for all vision managers"""
@@ -306,6 +349,9 @@ class VisionService:
     def load_vision_providers(self, primary_config: Optional[Dict] = None, secondary_config: Optional[Dict] = None) -> bool:
         """Load active vision providers based on user selection."""
         self.active_vision_providers = {}
+        # Drop managers built for a previous session so provider/model edits and
+        # fresh API keys are picked up. Cooldowns also belong to one session.
+        self.vision_managers = {}
         self._load_provider_configs()
         
         if primary_config and primary_config.get('provider') and primary_config.get('model'):
@@ -333,8 +379,15 @@ class VisionService:
             print(f"⚠️ VisionService could not load provider configs: {e}")
             self._provider_configs = {}
 
+    def _manager_cache_key(self, provider_name: str, model_name: str) -> str:
+        return f"{provider_name}::{model_name}"
+
     def _create_vision_manager(self, provider_name: str, model_name: str) -> Optional[VisionManager]:
         """Create and return a vision manager for a given provider and model."""
+        cache_key = self._manager_cache_key(provider_name, model_name)
+        cached = self.vision_managers.get(cache_key)
+        if cached is not None:
+            return cached
         try:
             if not self._provider_configs:
                 self._load_provider_configs()
@@ -365,6 +418,7 @@ class VisionService:
             )
             if self.context_manager:
                 manager.set_context_manager(self.context_manager)
+            self.vision_managers[cache_key] = manager
             return manager
         except Exception as e:
             print(f"❌ Failed to create vision manager for {provider_name}: {e}")
@@ -414,12 +468,34 @@ class VisionService:
         if not self._provider_configs:
             self._load_provider_configs()
 
+        # The model that last worked goes first, if it is recent.
+        if self._last_good:
+            good_provider, good_model, stamped = self._last_good
+            if time.monotonic() - stamped < 600:
+                add(good_provider, good_model)
+
         add(provider_name, model_name)
 
-        # Other vision models of the requested provider first.
+        def _rank_vision_model(candidate: str) -> tuple:
+            name = candidate.lower()
+            if "lite" in name:
+                tier = 0
+            elif "flash" in name:
+                tier = 1
+            elif "argon" in name or "-pro" in name:
+                tier = 3
+            else:
+                tier = 2
+            # Within a tier prefer the smaller/lower numeric version: 3.5
+            # before 3.8, because older/lite models have looser quotas.
+            return (tier, name)
+
+        # Other vision models of the requested provider first, fastest/quota-
+        # friendliest first. Per-model daily quotas mean a 429 on the selected
+        # flagship says nothing about the lite model's budget.
         cfg = self._provider_configs.get(provider_name)
         if cfg:
-            for m in self._vision_model_names(cfg):
+            for m in sorted(self._vision_model_names(cfg), key=_rank_vision_model):
                 add(provider_name, m)
 
         # Other active vision providers (e.g. secondary).
@@ -476,7 +552,7 @@ class VisionService:
             if not manager:
                 continue
             if not manager.has_available_key():
-                print(f"⏭️ Skipping vision {cand_provider}/{cand_model} — all keys rate limited")
+                print(f"⏭️ Skipping vision {cand_provider}/{cand_model} — unavailable or cooling down")
                 continue
 
             attempted_per_provider[cand_provider] = attempted_per_provider.get(cand_provider, 0) + 1
@@ -506,6 +582,9 @@ class VisionService:
                     info["vision_fallback"] = True
                 if idx > 0:
                     print(f"✅ Vision answer served by fallback: {cand_provider}/{cand_model}")
+                # Remember what worked: the next screenshot starts there
+                # instead of re-walking providers that are known dead.
+                self._last_good = (cand_provider, cand_model, time.monotonic())
                 return analysis, info
 
             print(f"⚠️ Vision {cand_provider}/{cand_model} failed; trying next option...")
@@ -584,7 +663,7 @@ Rules:
         # Conditional SQL instructions for coding problems
         sql_instructions_for_coding = ""
         if sql_available:
-            sql_instructions_for_coding = f"""
+            sql_instructions_for_coding = """
 **🗄️ CONDITIONAL SQL ANALYSIS (for coding problems):** If the coding problem involves database interaction:
 - Document any relevant table structures if deducible.
 - Note relationships and foreign keys if apparent.
@@ -719,16 +798,25 @@ vision_service = VisionService()
 # Verification function
 async def verify_vision_provider_connection(base_url: str, api_key: str, model_name: str, request_params: Optional[Dict[str, Any]] = None) -> bool:
     """Verify a vision provider connection - simplified to avoid complex vision tests"""
+    import httpx
+
     try:
-        temp_client = AsyncOpenAI(base_url=base_url, api_key=api_key)
-        
+        # Same fail-fast client as the text path: no SDK retries, no
+        # environment proxy discovery.
+        temp_client = AsyncOpenAI(
+            base_url=base_url,
+            api_key=api_key,
+            max_retries=0,
+            http_client=httpx.AsyncClient(trust_env=False, timeout=8.0),
+        )
+
         # Just test basic connectivity with models.list() - don't do complex vision tests
-        await asyncio.wait_for(temp_client.models.list(), timeout=20.0)
+        await asyncio.wait_for(temp_client.models.list(), timeout=10.0)
         
         # For OpenRouter, note that we have provider routing but skip complex testing
         if request_params and "provider" in request_params:
             print(f"INFO: OpenRouter vision model {model_name} configured with provider routing: {request_params}")
-            print(f"INFO: Skipping complex vision test - basic connectivity verified")
+            print("INFO: Skipping complex vision test - basic connectivity verified")
         
         print(f"✅ Vision connection to {base_url} with model {model_name} is valid.")
         return True

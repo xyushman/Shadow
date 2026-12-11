@@ -26,6 +26,7 @@ class AutoCapture {
         this.lastCaptureTime = 0;
         this.busy = false;
         this.skipped = 0;
+        this.failureBackoffUntil = 0;
     }
 
     configure({ stateManager, getEnabled, onStatus } = {}) {
@@ -39,6 +40,9 @@ class AutoCapture {
         this.running = true;
         this.lastSignature = null;
         this.changedAt = 0;
+        this.lastCaptureTime = 0;
+        this.failureBackoffUntil = 0;
+        this.busy = false;
         console.log('🎯 Auto-capture started');
         this._schedule(POLL_MS);
     }
@@ -74,6 +78,12 @@ class AutoCapture {
     }
 
     async _check() {
+        // A failed vision request usually means every configured vision model
+        // is cooling down. Retrying every screen change just burns the next
+        // model's quota too; wait before probing again.
+        if (this.failureBackoffUntil && Date.now() < this.failureBackoffUntil) {
+            return;
+        }
         const sig = await this._signature();
         if (!sig) return;
 
@@ -145,9 +155,15 @@ class AutoCapture {
             const captured = await screenshotService.captureScreenshot();
             if (!captured) {
                 this.onStatus?.('Auto-capture: capture failed');
+                this.failureBackoffUntil = Date.now() + 10000;
                 return;
             }
-            await screenshotService.processQueue();
+            const result = await screenshotService.processQueue();
+            if (result && result.success === false) {
+                this.failureBackoffUntil = Date.now() + 30000;
+                this.onStatus?.('Auto-capture paused after a vision failure');
+                return;
+            }
             this.onStatus?.('Auto-captured a new question');
             console.log('🎯 Auto-capture triggered a vision answer');
         } catch (err) {

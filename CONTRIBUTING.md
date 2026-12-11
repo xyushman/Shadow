@@ -64,7 +64,8 @@ alternatives you considered.
    Run the Python tests with:
 
    ```bash
-   venv\Scripts\python.exe -m unittest discover -s tests/python
+   venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+   venv\Scripts\python.exe -m pytest
    ```
 
 5. Push the branch and open a pull request.

@@ -5,7 +5,14 @@ venv/
 
 # --- Python ---
 __pycache__/
-*.pyc
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+coverage.xml
+htmlcov/
+*.egg-info/
 
 # --- Node (web UI tests) ---
 node_modules/
@@ -23,6 +30,14 @@ build/
 
 # --- Frozen-build diagnostics ---
 nyx.log
+*.log
+
+# --- Test output ---
+tests/out/
+
+# --- OS metadata ---
+.DS_Store
+Thumbs.db
 
 # AI Provider configuration file with secret keys
 ai_providers.json

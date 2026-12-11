@@ -22,8 +22,9 @@ class Settings(BaseSettings):
     Manages application settings and loads them from a .env file.
     All defaults should be production-safe values that match .env file settings.
     """
-    # Required API Keys (no defaults - must be provided)
-    DEEPGRAM_API_KEY: str
+    # Deepgram is required for transcription, but an empty default keeps
+    # imports (and `config_issues`) working when .env is missing or incomplete.
+    DEEPGRAM_API_KEY: str = ""
     
     
     # Logging Configuration
@@ -43,23 +44,29 @@ class Settings(BaseSettings):
 
     # Latency budgets. The vision total must stay below the UI's 45s timeout so
     # the backend always replies before the client gives up.
-    VISION_TIMEOUT_S: float = 22.0          # per model/key attempt
-    VISION_TOTAL_TIMEOUT_S: float = 35.0    # whole fallback chain
-    VISION_MAX_TOKENS: int = 4096
+    VISION_TIMEOUT_S: float = 12.0          # per model/key attempt
+    VISION_TOTAL_TIMEOUT_S: float = 22.0    # whole fallback chain (below UI's 45s)
+    VISION_MAX_TOKENS: int = 1024           # code answer fits; keeps cheap keys affordable
     VISION_COMPACT_PROMPT: bool = True
-    LLM_TIMEOUT_S: float = 25.0             # per model/key attempt
-    LLM_TOTAL_TIMEOUT_S: float = 32.0       # whole fallback chain
-    LLM_MAX_TOKENS: int = 2000              # cap answer length so replies stay spoken-length
-    TRANSCRIPT_SETTLE_MS: int = 600         # extra quiet time after a final transcript
+    LLM_TIMEOUT_S: float = 18.0             # per model/key attempt
+    LLM_TOTAL_TIMEOUT_S: float = 24.0       # whole fallback chain
+    LLM_MAX_TOKENS: int = 900               # cap answer length so replies stay spoken-length
+    LIVE_ANSWER_BUDGET_S: float = 15.0      # whole chain for a spoken question
+    STALE_QUESTION_WAIT_S: float = 3.0      # drop a spoken question that waits this long
+    TRANSCRIPT_SETTLE_MS: int = 250         # extra quiet time after a final transcript
+    FAST_ANSWER_MS: int = 350               # settle after a sentence that ends in "?"
+    INSTRUCTION_SETTLE_MS: int = 800        # settle after an imperative sentence
+    UTTERANCE_END_SETTLE_MS: int = 150      # settle after Deepgram's UtteranceEnd
     MAX_HISTORY_CHARS: int = 1200           # cap each past AI answer in prompts
     MAX_VISION_HISTORY_CHARS: int = 350     # vision analyses are much larger
     MAX_FALLBACK_MODELS_PER_PROVIDER: int = 2
+    KEY_ATTEMPTS_PER_REQUEST: int = 2       # do not sweep all 5 keys on a 429
 
     model_config = SettingsConfigDict(
         env_file=str(ENV_FILE),
         env_file_encoding='utf-8',
         case_sensitive=True,
-        extra='ignore'  # <-- This is the simple fix. It tells Pydantic to ignore unknown env vars.
+        extra="ignore",  # Unknown .env keys must not break startup.
     )
 
 # --- Manual Override for .env Priority ---
@@ -125,12 +132,12 @@ def print_config_debug():
         print(f"      - .env file sets DEV_MODE='{dev_mode_in_file}'")
         print(f"      - ✅ Using value from .env file: {settings.DEV_MODE}")
 
-    print(f"\n   --- Final Values ---")
+    print("\n   --- Final Values ---")
     print(f"   ⚙️ DEV_MODE (Final Value Used) = {settings.DEV_MODE}")
     
     # --- Other Settings ---
     print(f"   📊 LOG_LEVEL = {settings.LOG_LEVEL}")
-    print(f"   🤖 AI Settings:")
+    print("   🤖 AI Settings:")
     print(f"      TRACK_CANDIDATE_RESPONSES = {settings.TRACK_CANDIDATE_RESPONSES}")
     print(f"      INCLUDE_CONVERSATION_HISTORY = {settings.INCLUDE_CONVERSATION_HISTORY}")
     print(f"      MAX_CONVERSATION_HISTORY = {settings.MAX_CONVERSATION_HISTORY}")

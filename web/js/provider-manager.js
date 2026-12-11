@@ -5,6 +5,7 @@ export class ProviderManager {
         this.stateManager = stateManager;
         this.webSocketHandler = webSocketHandler;
         this.aiProviders = [];
+        this._deepgramWatchdog = null;
         
         this.onboardingForm = {};
         this.checks = {};
@@ -251,6 +252,15 @@ export class ProviderManager {
                 selectElement.appendChild(option);
             });
             selectElement.disabled = false;
+            const syncTitle = () => {
+                const selected = selectElement.options[selectElement.selectedIndex];
+                selectElement.title = selected ? selected.textContent : '';
+            };
+            if (!selectElement.dataset.titleSync) {
+                selectElement.dataset.titleSync = '1';
+                selectElement.addEventListener('change', syncTitle);
+            }
+            syncTitle();
         }
     }
 
@@ -330,10 +340,37 @@ export class ProviderManager {
             devLog('No secondary vision provider selected, skipping verification');
         }
 
-        // This is a new, separate step to verify the Deepgram key.
+        // Verify the Deepgram key while the provider checks run. A failed
+        // verification used to surface as a preset error or, worse, leave the
+        // pre-flight spinner pending forever.
         this.verifyDeepgram();
-        
-        await this.verifyAiProviders();
+        this._deepgramWatchdog = setTimeout(() => {
+            const el = this.checks.deepgram;
+            const indicator = el?.querySelector('.indicator');
+            if (indicator && (indicator.textContent === '⚪' || indicator.textContent === '🟣')) {
+                this.webSocketHandler.updateCheckStatus(
+                    el, 'error', 'Deepgram Check Timed Out'
+                );
+                this.checkAllSystemsGo();
+            }
+        }, 20000);
+
+        await Promise.allSettled([
+            this.verifyProvider(state.selectedProvider, this.checks.aiProvider, 'Primary'),
+            state.selectedSecondaryProvider.name && state.selectedSecondaryProvider.model
+                ? this.verifyProvider(state.selectedSecondaryProvider, this.checks.aiSecondaryProvider, 'Secondary')
+                : Promise.resolve(),
+            state.selectedVisionProvider.name && state.selectedVisionProvider.model
+                ? this.verifyVisionProvider(state.selectedVisionProvider, this.checks.visionProvider, 'Primary Vision')
+                : Promise.resolve(),
+            state.selectedSecondaryVisionProvider.name && state.selectedSecondaryVisionProvider.model
+                ? this.verifyVisionProvider(state.selectedSecondaryVisionProvider, this.checks.visionSecondaryProvider, 'Secondary Vision')
+                : Promise.resolve(),
+        ]);
+
+        // After all provider checks are complete, check if all systems are green
+        // to enable the start button.
+        this.checkAllSystemsGo();
     }
 
     verifyDeepgram() {
@@ -385,8 +422,15 @@ export class ProviderManager {
                 this.webSocketHandler.updateCheckStatus(checkElement, 'success', `${providerType} ${name} (${model}) OK`);
                 devLog(`✅ [FRONTEND] Received and processed successful verification for ${providerType} provider: ${name}`);
             } else {
-                this.webSocketHandler.updateCheckStatus(checkElement, 'error', `${providerType} ${name} Connection Failed`);
-                devLog(`❌ [FRONTEND] Received and processed failed verification for ${providerType} provider: ${name}`);
+                const why = {
+                    invalid_key: 'invalid API key',
+                    no_credit: 'no credit',
+                    timeout: 'timed out',
+                }[result.reason] || (result.status ? `HTTP ${result.status}` : 'connection failed');
+                this.webSocketHandler.updateCheckStatus(
+                    checkElement, 'error', `${providerType} ${name} — ${why}`
+                );
+                devLog(`❌ [FRONTEND] Failed verification for ${providerType} provider ${name}: ${why}`);
             }
         } catch (error) {
             this.webSocketHandler.updateCheckStatus(checkElement, 'error', `${providerType} Provider Check Failed`);
@@ -396,6 +440,10 @@ export class ProviderManager {
 
     handleApiKeyStatus({ service, valid }) {
         devLog(`⬅️ [ProviderManager] Handling 'api_key_status' for ${service}. Valid: ${valid}`);
+        if (service === 'deepgram' && this._deepgramWatchdog) {
+            clearTimeout(this._deepgramWatchdog);
+            this._deepgramWatchdog = null;
+        }
         
         if (service === 'deepgram') {
             const checkElement = this.checks.deepgram;

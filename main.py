@@ -1,6 +1,5 @@
 import os
 import shutil
-import signal
 import socket
 import sys
 try:
@@ -12,7 +11,6 @@ import tempfile
 import threading
 import time
 import traceback
-from pathlib import Path
 
 from core.paths import config_path, resource_path
 
@@ -141,12 +139,12 @@ class GlobalCommandMonitor:
                                 # Clean up the command file after successful processing
                                 try:
                                     os.remove(self.command_file)
-                                    print(f"🧹 Cleaned up command file after processing")
-                                except Exception as cleanup_error:
+                                    print("🧹 Cleaned up command file after processing")
+                                except Exception:
                                     # Don't fail if cleanup fails
                                     pass
                             
-                        except (orjson.JSONDecodeError, IOError) as e:
+                        except (orjson.JSONDecodeError, IOError):
                             # Ignore file read errors (file might be being written)
                             pass
                             
@@ -162,7 +160,6 @@ class GlobalCommandMonitor:
         """Process a command from the global hotkey"""
         command = command_data.get('command', '')
         source = command_data.get('source', '')
-        timestamp_str = command_data.get('timestamp', '')
         
         if source != 'global_hotkey':
             return False  # Only process global hotkey commands
@@ -264,9 +261,9 @@ class GlobalCommandMonitor:
                 
                 # Try to execute with error handling
                 try:
-                    result = window.evaluate_js(js_code)
+                    window.evaluate_js(js_code)
                     print(f"✅ Executed global command in browser: {js_code.split('&&')[0]}...")
-                except Exception as js_error:
+                except Exception:
                     # If direct execution fails, try wrapping in setTimeout
                     wrapped_code = f"setTimeout(() => {{ try {{ {js_code} }} catch(e) {{ console.warn('Global command error:', e); }} }}, 100);"
                     window.evaluate_js(wrapped_code)

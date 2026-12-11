@@ -171,8 +171,17 @@ export class ConfigManager {
                     : '✅ Success';
                 btn.style.borderColor = 'var(--accent-success)';
             } else {
+                const why = {
+                    invalid_key: 'invalid API key',
+                    no_credit: 'no credit on this account',
+                    timeout: 'no answer from provider',
+                }[result.reason] || (result.status ? `HTTP ${result.status}` : 'check failed');
                 btn.textContent = '❌ Failed';
+                btn.title = why;
                 btn.style.borderColor = 'var(--accent-warning)';
+                if (window.presetManager) {
+                    presetManager.showErrorNotification(`${provider.name}: ${why}`);
+                }
             }
 
             setTimeout(() => {

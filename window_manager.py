@@ -585,7 +585,7 @@ class WindowManager:
                     if _user32.IsWindowVisible(hwnd):
                         print(f"🔍 Found screen share indicator: '{title}' (Class: {class_name})")
                 
-            except Exception as e:
+            except Exception:
                 # Continue enumeration even if one window fails
                 pass
             

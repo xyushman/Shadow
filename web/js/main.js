@@ -27,7 +27,10 @@ const providerManager = new ProviderManager(stateManager, webSocketHandler);
 
 autoCapture.configure({
     stateManager,
-    getEnabled: () => getAutoModeEnabled() && stateManager.isLiveInterviewActive(),
+    getEnabled: () => stateManager.getState().visionMode?.isActive === true
+        && stateManager.isLiveInterviewActive()
+        && !liveInterviewUI.isStreaming
+        && !screenshotService.processing,
     onStatus: (msg) => devLog('🎯 Auto-capture:', msg)
 });
 const configManager = new ConfigManager(stateManager);
@@ -202,9 +205,10 @@ async function startInterview() {
         : null;
 
     webSocketHandler.startInterview();
+    setLiveStatus('Listening');
 
-    // Watch the screen for new questions when auto mode is enabled.
-    autoCapture.start();
+    // Screen capture is owned by vision mode (Alt+V); starting the interview
+    // must not begin polling screenshots.
 }
 
 async function endInterview() {
@@ -326,14 +330,14 @@ function updateAutoModeButton() {
 }
 
 function setAutoMode(enabled) {
+    const state = stateManager.getState();
+    if (state.answerMode === 'manual') {
+        // Manual mode answers only via the explicit trigger (button/Alt+Enter).
+        return false;
+    }
     stateManager.updateState({ autoModeEnabled: enabled });
     updateAutoModeButton();
     webSocketHandler.sendMessage('config_update', { autoModeEnabled: enabled });
-    if (enabled) {
-        autoCapture.start();
-    } else {
-        autoCapture.stop();
-    }
     return enabled;
 }
 
@@ -369,6 +373,40 @@ function answerQuestionText(text) {
     const question = (text || '').trim();
     if (!question) return false;
     webSocketHandler.askText(question);
+    return true;
+}
+
+function submitAskInput() {
+    const input = document.getElementById('ask-input');
+    if (!input) return false;
+    const sent = answerQuestionText(input.value);
+    if (sent) input.value = '';
+    return sent;
+}
+
+// Latest shows one answer; All keeps the full answer history in the pane.
+function setAnswerView(mode) {
+    const stream = document.getElementById('answer-stream');
+    if (!stream) return;
+    const latest = mode !== 'all';
+    stream.classList.toggle('show-latest-only', latest);
+    document.getElementById('answer-latest-btn')?.classList.toggle('active', latest);
+    document.getElementById('answer-all-btn')?.classList.toggle('active', !latest);
+    stream.scrollTop = stream.scrollHeight;
+}
+
+function setLiveStatus(text, paused = false) {
+    const label = document.getElementById('live-status-text');
+    const pill = document.getElementById('live-status-pill');
+    if (label) label.textContent = text;
+    if (pill) pill.classList.toggle('paused', paused);
+}
+
+// Manual trigger: answer whatever the interviewer last said. The backend keeps
+// the buffered utterance even when auto mode is off, so this works in Manual
+// and Both modes.
+function answerNow() {
+    webSocketHandler.sendMessage('force_answer', {});
     return true;
 }
 
@@ -441,6 +479,7 @@ function setupEventListeners() {
     document.getElementById('auto-mode-btn')?.addEventListener('click', () => toggleAutoMode());
     document.getElementById('response-style-btn')?.addEventListener('click', () => toggleResponseStyle());
     document.getElementById('paste-question-btn')?.addEventListener('click', () => openPastePanel());
+    document.getElementById('answer-now-btn')?.addEventListener('click', () => answerNow());
     document.getElementById('history-btn')?.addEventListener('click', toggleHistoryPanel);
     document.getElementById('history-close-btn')?.addEventListener('click', closeHistoryPanel);
     document.getElementById('paste-close-btn')?.addEventListener('click', closePastePanel);
@@ -456,6 +495,18 @@ function setupEventListeners() {
             if (answerQuestionText(input?.value)) closePastePanel();
         }
     });
+
+    // Pluely-style composer and answer view
+    document.getElementById('ask-send-btn')?.addEventListener('click', () => submitAskInput());
+    document.getElementById('ask-input')?.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+            e.preventDefault();
+            submitAskInput();
+        }
+    });
+    document.getElementById('answer-latest-btn')?.addEventListener('click', () => setAnswerView('latest'));
+    document.getElementById('answer-all-btn')?.addEventListener('click', () => setAnswerView('all'));
+    setAnswerView('latest');
     document.querySelectorAll('input[name="answer-mode"]').forEach(radio => {
         radio.addEventListener('change', () => {
             const mode = radio.value;
@@ -628,6 +679,10 @@ window.toggleHistoryPanel = toggleHistoryPanel;
 window.endInterview = endInterview;
 window.resetInterview = resetInterview;
 window.submitAnswerFeedback = submitAnswerFeedback;
+window.answerNow = answerNow;
+window.setLiveStatus = setLiveStatus;
+window.setAnswerView = setAnswerView;
+window.submitAskInput = submitAskInput;
 window.testStreamingMarkdown = testStreamingMarkdown;
 window.testSampleMarkdown = testSampleMarkdown;
 

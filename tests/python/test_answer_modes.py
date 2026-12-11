@@ -43,7 +43,7 @@ class FakeLLM:
     def __init__(self):
         self.calls = []
 
-    async def get_ai_answer(self, question, stream_callback=None, response_style=None):
+    async def get_ai_answer(self, question, stream_callback=None, response_style=None, deadline=None):
         self.calls.append({"question": question, "response_style": response_style})
         if stream_callback:
             await stream_callback("hello ", "text")
@@ -97,6 +97,27 @@ class AskTextTests(unittest.TestCase):
 
         self.assertEqual(session.llm_manager.calls[0]["response_style"], "concise")
 
+    def test_force_answer_uses_the_buffered_utterance(self):
+        session, ws = make_session("s4")
+        session.state["auto_mode_enabled"] = False
+        session.transcript_buffer = "What is a closure?"
+
+        asyncio.run(session.handle_force_answer({}))
+
+        started = ws.payload_for("ai_processing_started")
+        self.assertEqual(started["source"], "manual")
+        self.assertEqual(started["question"], "What is a closure?")
+        self.assertEqual(session.transcript_buffer, "")
+
+    def test_force_answer_without_a_question_returns_an_error(self):
+        session, ws = make_session("s5")
+        session.transcript_buffer = ""
+
+        asyncio.run(session.handle_force_answer({}))
+
+        self.assertIn("error", ws.types())
+        self.assertNotIn("ai_processing_started", ws.types())
+
 
 class RegenerateTests(unittest.TestCase):
     def test_regenerate_reuses_last_question(self):
@@ -128,7 +149,7 @@ class AutoModeTests(unittest.TestCase):
 
         asyncio.run(session._process_aggregated_transcript())
 
-        self.assertEqual(ws.types(), [])
+        self.assertEqual(ws.types(), ["interviewer_utterance_end"])
         self.assertEqual(session.last_question, "Explain REST.")
 
     def test_transcript_answered_when_auto_enabled(self):

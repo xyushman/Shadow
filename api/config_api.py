@@ -11,7 +11,7 @@ from core.config import settings
 from core.key_utils import resolve_provider_keys
 from core.paths import config_path, resource_path
 import window_manager
-from services.llm_service import verify_provider_connection
+from services.llm_service import verify_provider_detail
 from services.vision_service import verify_vision_provider_connection
 from core.env_utils import env_manager
 import shutil
@@ -81,32 +81,83 @@ def _read_clipboard_text() -> str:
 
 
 def _list_audio_devices() -> dict:
-    """Synchronous WASAPI device enumeration; offloaded from the event loop."""
+    """Synchronous WASAPI device enumeration; offloaded from the event loop.
+
+    Windows exposes the same microphone through MME, DirectSound and WASAPI.
+    Showing all three makes the pre-flight dropdown contain three identical
+    names, and native capture can only open the WASAPI index anyway. Prefer
+    the WASAPI host API; fall back to every input device when WASAPI is
+    unavailable.
+    """
     import pyaudiowpatch as pyaudio
 
     devices = []
     pa = pyaudio.PyAudio()
-    try:
+
+    def _wasapi_host_index():
+        wasapi_type = getattr(pyaudio, "paWASAPI", 13)
+        for host_index in range(pa.get_host_api_count()):
+            try:
+                if pa.get_host_api_info_by_index(host_index).get("type") == wasapi_type:
+                    return host_index
+            except Exception:
+                continue
+        return None
+
+    wasapi_host = _wasapi_host_index()
+
+    def _collect(wasapi_only: bool):
+        found = []
         for idx in range(pa.get_device_count()):
             try:
                 info = pa.get_device_info_by_index(idx)
             except Exception:
                 continue
-            if info.get("maxInputChannels", 0) > 0 and not info.get("isLoopbackDevice"):
-                devices.append({
-                    "index": idx,
-                    "name": info.get("name", f"Device {idx}"),
-                    "defaultRate": int(round(info.get("defaultSampleRate", 48000))),
-                })
-        try:
-            default_idx = pa.get_default_input_device_info().get("index")
-        except Exception:
+            if info.get("maxInputChannels", 0) <= 0 or info.get("isLoopbackDevice"):
+                continue
+            if wasapi_only and info.get("hostApi") != wasapi_host:
+                continue
+            found.append({
+                "index": idx,
+                "name": info.get("name", f"Device {idx}"),
+                "defaultRate": int(round(info.get("defaultSampleRate", 48000))),
+            })
+        return found
+
+    try:
+        devices = _collect(wasapi_only=True) or _collect(wasapi_only=False)
+        default_idx = None
+        if wasapi_host is not None and devices and devices[0].get("index") is not None:
+            # Match the default named by the WASAPI host itself.
+            try:
+                default_idx = pa.get_host_api_info_by_index(wasapi_host).get("defaultInputDevice")
+            except Exception:
+                default_idx = None
+        if default_idx not in {d["index"] for d in devices}:
+            try:
+                default_idx = pa.get_default_input_device_info().get("index")
+            except Exception:
+                default_idx = devices[0]["index"] if devices else None
+        if default_idx not in {d["index"] for d in devices}:
             default_idx = devices[0]["index"] if devices else None
     finally:
         pa.terminate()
     if not devices:
         raise HTTPException(status_code=500, detail="No input devices found")
-    return {"devices": devices, "defaultIndex": default_idx}
+
+    # Last-line duplicate guard for drivers that expose the same endpoint
+    # twice. Keep the first (WASAPI) occurrence and the default device.
+    unique = []
+    seen = set()
+    for device in devices:
+        key = (device["name"].strip().lower(), device["defaultRate"])
+        if key in seen and device["index"] != default_idx:
+            continue
+        seen.add(key)
+        device["isDefault"] = device["index"] == default_idx
+        unique.append(device)
+
+    return {"devices": unique, "defaultIndex": default_idx}
 
 class TransparencyRequest(BaseModel):
     transparency: float  # 0.0 to 1.0
@@ -247,17 +298,20 @@ async def verify_ai_provider(request: ProviderVerifyRequest):
             return {"success": False, "error": "No API key configured for this provider."}
 
         # Try each key until one works
+        last_result = {"success": False, "reason": "no_keys"}
         for i, key in enumerate(api_keys):
-            is_valid = await verify_provider_connection(
+            last_result = await verify_provider_detail(
                 base_url=provider_config.get("baseURL"),
                 api_key=key,
                 model_name=request.model
             )
-            if is_valid:
+            if last_result.get("success"):
                 return {"success": True, "working_key": i + 1, "total_keys": len(api_keys)}
             print(f"⚠️ Key {i+1}/{len(api_keys)} failed for {request.name}, trying next...")
-        
-        return {"success": False}
+
+        return {"success": False, "total_keys": len(api_keys), **{
+            k: v for k, v in last_result.items() if k != "success"
+        }}
 
     except HTTPException:
         raise

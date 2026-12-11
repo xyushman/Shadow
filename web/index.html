@@ -16,7 +16,7 @@
     <link rel="stylesheet" href="/static/vendor/prism/themes/prism-okaidia.min.css">
     <script src="/static/vendor/prism/components/prism-core.min.js"></script>
     <script src="/static/vendor/prism/plugins/autoloader/prism-autoloader.min.js"></script>
-    <!-- KaTeX for LaTeX math in AI responses (keep in sync with package.json) -->
+    <!-- KaTeX for LaTeX math in AI responses (vendored; keep in sync with package.json) -->
     <link rel="stylesheet" href="/static/vendor/katex/katex.min.css">
     <script defer src="/static/vendor/katex/katex.min.js"></script>
 </head>
@@ -104,32 +104,32 @@
                             <label class="session-type-card">
                                 <input type="radio" name="session-type" value="live_interview" checked>
                                 <span class="session-type-title">Live Interview</span>
-                                <small>Real-time spoken interview coaching</small>
+                                <small>Real-time spoken interview with a person</small>
                             </label>
                             <label class="session-type-card">
-                                <input type="radio" name="session-type" value="auto">
-                                <span class="session-type-title">Auto</span>
-                                <small>Adapt to whatever the session throws at you</small>
+                                <input type="radio" name="session-type" value="adaptive">
+                                <span class="session-type-title">Adaptive</span>
+                                <small>Adjusts to coding, behavioral, or design</small>
                             </label>
                             <label class="session-type-card">
-                                <input type="radio" name="session-type" value="amazon_oa">
-                                <span class="session-type-title">Amazon OA</span>
-                                <small>Coding + work-style (Leadership Principles)</small>
+                                <input type="radio" name="session-type" value="coding_assessment">
+                                <span class="session-type-title">Coding Assessment</span>
+                                <small>Algorithm and implementation problems</small>
                             </label>
                             <label class="session-type-card">
-                                <input type="radio" name="session-type" value="infosys_oa">
-                                <span class="session-type-title">Infosys OA</span>
-                                <small>Coding only</small>
+                                <input type="radio" name="session-type" value="behavioral_interview">
+                                <span class="session-type-title">Behavioral Interview</span>
+                                <small>Competency and situational questions</small>
                             </label>
                             <label class="session-type-card">
-                                <input type="radio" name="session-type" value="tcs_oa">
-                                <span class="session-type-title">TCS OA</span>
-                                <small>Aptitude + coding</small>
+                                <input type="radio" name="session-type" value="system_design">
+                                <span class="session-type-title">System Design</span>
+                                <small>Architecture, scale, and trade-offs</small>
                             </label>
                             <label class="session-type-card">
-                                <input type="radio" name="session-type" value="all_oa">
-                                <span class="session-type-title">All-in-One OA</span>
-                                <small>Combination of all OA types</small>
+                                <input type="radio" name="session-type" value="mixed_assessment">
+                                <span class="session-type-title">Mixed Assessment</span>
+                                <small>Coding, behavioral, and design combined</small>
                             </label>
                         </div>
                     </fieldset>
@@ -310,19 +310,19 @@
                     <div class="commands-layout">
                         <div class="pro-tips-section">
                             <div class="pro-tip-card">
-                                <h4>🥷 Stealth Professional Tip</h4>
+                                <h4>Stealth</h4>
                                 <p>Always interact with the app using <strong>Global Hotkeys</strong>. Clicking on the
                                     window during a proctored exam may trigger focus-detection alerts from monitoring
                                     software.</p>
                             </div>
                             <div class="pro-tip-card vision">
-                                <h4>📸 Multi-Screenshot Analysis</h4>
+                                <h4>Multi-screenshot analysis</h4>
                                 <p>You can capture multiple screenshots with <kbd>Alt+S</kbd> to build a queue, then
                                     process them all at once with <kbd>Alt+P</kbd>. This is highly recommended for
                                     complex multi-part coding questions.</p>
                             </div>
                             <div class="pro-tip-card performance">
-                                <h4>⚡ Speed Strategy</h4>
+                                <h4>Speed</h4>
                                 <p>If your primary AI model is lagging, use <kbd>Alt+E</kbd> to immediately trigger
                                     Auto-Select. Nyx will switch you to the fastest healthy provider available.</p>
                             </div>
@@ -330,7 +330,7 @@
 
                         <div class="commands-grid">
                             <div class="command-category">
-                                <h5>🎭 Stealth & Appearance</h5>
+                                <h5>Stealth and appearance</h5>
                                 <ul class="command-list">
                                     <li><kbd>Alt+X</kbd> <span>Toggle Ghost Mode (Click-through)</span></li>
                                     <li><kbd>Alt+Z</kbd> <span>Toggle Visibility (Show/Hide)</span></li>
@@ -341,7 +341,7 @@
                             </div>
 
                             <div class="command-category">
-                                <h5>🧠 AI Model Control</h5>
+                                <h5>AI model control</h5>
                                 <ul class="command-list">
                                     <li><kbd>Alt+Q</kbd> <span>Switch to Primary Preset</span></li>
                                     <li><kbd>Alt+W</kbd> <span>Switch to Secondary Preset</span></li>
@@ -351,7 +351,7 @@
                             </div>
 
                             <div class="command-category">
-                                <h5>👁️ Vision AI Actions</h5>
+                                <h5>Vision actions</h5>
                                 <ul class="command-list">
                                     <li><kbd>Alt+V</kbd> <span>Toggle Vision Mode Overlay</span></li>
                                     <li><kbd>Alt+S</kbd> <span>Capture/Queue Screenshot</span></li>
@@ -361,7 +361,7 @@
                             </div>
 
                             <div class="command-category">
-                                <h5>🕹️ Interaction & Utils</h5>
+                                <h5>Interaction and utilities</h5>
                                 <ul class="command-list">
                                     <li><kbd>Alt+M</kbd> <span>Toggle Mic Mute</span></li>
                                     <li><kbd>Alt+U</kbd> <span>Universal Pause/Mute</span></li>
@@ -412,38 +412,64 @@
         <div class="live-interview-container">
             <!-- Header -->
             <div class="live-header">
-                <div class="live-status">
-                    <div class="status-indicator recording"></div>
-                    <span>Live Interview Session</span>
+                <div class="live-brand">
+                    <span class="live-brand-mark">N</span>
+                    <span class="live-brand-name">Nyx</span>
+                    <span class="live-status-pill" id="live-status-pill">
+                        <span class="live-status-dot"></span>
+                        <span id="live-status-text">Ready</span>
+                    </span>
                 </div>
                 <div class="header-controls">
-                    <div class="control-group" role="group" aria-label="Answer controls">
-                        <button id="auto-mode-btn" class="toggle-btn auto-on" title="Toggle automatic answering (Alt+A)">
-                            Auto: ON
-                        </button>
-                        <button id="response-style-btn" class="toggle-btn" title="Toggle concise/detailed answers (Alt+D)">
-                            Detailed
-                        </button>
-                        <button id="paste-question-btn" class="pill-btn" title="Read clipboard / type a question (Alt+C)">Paste Q</button>
-                        <button id="history-btn" class="pill-btn">History <span id="history-count">0</span></button>
-                    </div>
-                    <div class="header-divider" aria-hidden="true"></div>
-                    <div class="control-group" role="group" aria-label="Session controls">
-                        <button id="mute-btn" class="mute-btn" title="Mute microphone input to app (Alt+M)">
-                            <span class="mute-icon">🎤</span>
-                            <span class="mute-text">Mute</span>
-                        </button>
-                        <button id="reset-interview-btn" class="reset-btn">Reset</button>
-                        <button id="end-interview-btn" class="end-btn">End Interview</button>
-                    </div>
+                    <button id="auto-mode-btn" class="toggle-btn auto-on" title="Toggle automatic answering (Alt+A)">
+                        Auto: ON
+                    </button>
+                    <button id="response-style-btn" class="toggle-btn" title="Toggle concise/detailed answers (Alt+D)">
+                        Concise
+                    </button>
+                    <button id="paste-question-btn" class="header-icon-btn" title="Ask a typed or pasted question (Alt+C)" aria-label="Ask a typed question">✎</button>
+                    <button id="answer-now-btn" class="header-icon-btn" title="Answer the last question heard so far" aria-label="Answer now">↵</button>
+                    <button id="history-btn" class="header-icon-btn" title="Answer history" aria-label="Answer history">⟲ <span id="history-count">0</span></button>
+                    <button id="mute-btn" class="header-icon-btn" title="Mute microphone input to app (Alt+M)" aria-label="Mute microphone">🎤</button>
+                    <button id="reset-interview-btn" class="header-icon-btn" title="Reset this session (Alt+O)" aria-label="Reset session">↺</button>
+                    <button id="end-interview-btn" class="end-btn">End</button>
                 </div>
             </div>
 
             <!-- Main Content Area -->
             <div class="interview-content">
-                <div class="conversation-stream" id="conversation-stream">
-                    <!-- Dynamic content will be added here -->
-                </div>
+                <section class="workspace-panel transcript-panel">
+                    <div class="panel-head">
+                        <span class="panel-title">Transcript</span>
+                        <span class="panel-hint">mic + system audio</span>
+                    </div>
+                    <div class="conversation-stream" id="conversation-stream">
+                        <!-- Dynamic content will be added here -->
+                    </div>
+                    <div class="activity-indicator" id="activity-indicator">
+                        <div class="listening-state">
+                            <div class="pulse"></div>
+                            <span>Listening...</span>
+                        </div>
+                    </div>
+                </section>
+
+                <section class="workspace-panel answer-panel">
+                    <div class="panel-head">
+                        <span class="panel-title">Suggested answer</span>
+                        <div class="answer-view-toggle" role="group" aria-label="Answer view">
+                            <button id="answer-latest-btn" class="view-btn active">Latest</button>
+                            <button id="answer-all-btn" class="view-btn">All</button>
+                        </div>
+                    </div>
+                    <div class="answer-stream" id="answer-stream"></div>
+                    <div class="followup-row" id="followup-row" hidden></div>
+                    <div class="ask-composer">
+                        <input id="ask-input" type="text" autocomplete="off"
+                            placeholder="Ask anything, or paste a question…">
+                        <button id="ask-send-btn" title="Send (Enter)" aria-label="Send question">↵</button>
+                    </div>
+                </section>
 
                 <!-- Paste / type a question directly (works even when OCR fails) -->
                 <div class="paste-panel" id="paste-panel">
@@ -463,14 +489,6 @@
                         <button id="history-close-btn" class="btn-small">Close</button>
                     </div>
                     <div class="history-list" id="history-list"></div>
-                </div>
-            </div>
-
-            <!-- Current Activity Indicator -->
-            <div class="activity-indicator" id="activity-indicator">
-                <div class="listening-state">
-                    <div class="pulse"></div>
-                    <span>Listening...</span>
                 </div>
             </div>
         </div>

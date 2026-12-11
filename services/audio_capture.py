@@ -37,6 +37,16 @@ MAX_BUFFER_SAMPLES = TARGET_RATE
 ZERO = np.zeros(0, dtype=np.float32)
 
 
+def _interleave_stereo(mic: np.ndarray, system: np.ndarray) -> np.ndarray:
+    """Interleave equal-length mono arrays: even samples = mic, odd = system."""
+    if mic.size != system.size:
+        raise ValueError("mic and system must have the same length")
+    frame = np.empty(mic.size * 2, dtype=np.float32)
+    frame[0::2] = mic
+    frame[1::2] = system
+    return frame
+
+
 def probe_native_audio():
     """Reports whether native (prompt-free) capture is possible."""
     if _pyaudio is None:
@@ -107,12 +117,17 @@ class _LinearResampler:
 class NativeAudioCapture:
     """Captures mic + system audio natively and streams it to ``send_audio``."""
 
-    def __init__(self, send_audio, get_state, loop=None, on_error=None):
+    def __init__(self, send_audio, get_state, loop=None, on_error=None, channels=1):
         self.send_audio = send_audio
         self.get_state = get_state
         self.loop = loop
         self.on_error = on_error
         self._running = False
+        # 1 = mix mic + system into a single mono stream (diarized).
+        # 2 = keep them on separate channels so the candidate is always the
+        #     microphone (channel 0) and the interviewer is always the system
+        #     loopback (channel 1), regardless of who speaks first.
+        self.channels = 2 if int(channels or 1) >= 2 else 1
         self._threads = []
         self._streams = []
         self._pa = None
@@ -137,15 +152,16 @@ class NativeAudioCapture:
         except Exception:
             self.stop()
             raise
-        # One mixer thread handles both sources. Two independent threads would
-        # send mic and loopback as separate Deepgram streams instead of mixing
-        # the interviewer and candidate into one diarized conversation.
+        # One mixer thread handles both sources. In mono mode it mixes mic and
+        # loopback into a single diarized stream; in stereo mode it emits them
+        # as separate channels so the role is known without diarization.
         t = threading.Thread(
             target=self._mixer_loop, daemon=True, name="nyx-audio-mixer",
         )
         t.start()
         self._threads.append(t)
-        print("Native audio capture started (no browser permission required).")
+        mode = "stereo split (mic=0, system=1)" if self.channels == 2 else "mono mix"
+        print(f"Native audio capture started ({mode}, no browser permission required).")
 
     def stop(self):
         if not self._running and self._pa is None:
@@ -280,6 +296,44 @@ class NativeAudioCapture:
     def _mixer_loop(self):
         rate = int(TICK_SECONDS * TARGET_RATE)
         acc = ZERO
+        if self.channels == 2:
+            acc_mic = ZERO
+            acc_sys = ZERO
+            while self._running:
+                time.sleep(TICK_SECONDS)
+                mic = self._pop(self._mic_buf, rate)
+                system = self._pop(self._sys_buf, rate)
+                if mic.size < rate:
+                    mic = np.concatenate([mic, np.zeros(rate - mic.size, dtype=np.float32)])
+                if system.size < rate:
+                    system = np.concatenate([system, np.zeros(rate - system.size, dtype=np.float32)])
+
+                state = {}
+                if self.get_state is not None:
+                    try:
+                        state = self.get_state() or {}
+                    except Exception:
+                        state = {}
+                if state.get("is_muted"):
+                    mic = ZERO
+
+                acc_mic = mic if acc_mic.size == 0 else np.concatenate([acc_mic, mic])
+                acc_sys = system if acc_sys.size == 0 else np.concatenate([acc_sys, system])
+                # Drop a pathological backlog instead of letting latency grow.
+                if acc_mic.size > MAX_BUFFER_SAMPLES:
+                    acc_mic = acc_mic[-MAX_BUFFER_SAMPLES:]
+                if acc_sys.size > MAX_BUFFER_SAMPLES:
+                    acc_sys = acc_sys[-MAX_BUFFER_SAMPLES:]
+
+                while acc_mic.size >= BATCH_SAMPLES and acc_sys.size >= BATCH_SAMPLES:
+                    frame = _interleave_stereo(
+                        acc_mic[:BATCH_SAMPLES], acc_sys[:BATCH_SAMPLES]
+                    )
+                    self._emit(frame)
+                    acc_mic = acc_mic[BATCH_SAMPLES:]
+                    acc_sys = acc_sys[BATCH_SAMPLES:]
+            return
+
         while self._running:
             time.sleep(TICK_SECONDS)
             mic = self._pop(self._mic_buf, rate)

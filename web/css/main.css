@@ -300,6 +300,7 @@ h1 {
 
 .tab-btn {
     flex: 1;
+    min-width: 0;
     background: transparent;
     border: none;
     padding: 8px var(--space-sm);
@@ -312,6 +313,9 @@ h1 {
     transition: all var(--transition-fast);
     margin: 0;
     border-radius: var(--radius-sm);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 .tab-btn:hover:not(.active) {
@@ -902,6 +906,16 @@ select:disabled {
 .providers-table td {
     padding: var(--space-md);
     border-bottom: 1px solid var(--border-color);
+    vertical-align: top;
+}
+
+.providers-table td:first-child {
+    width: 32%;
+}
+
+.providers-table td:last-child {
+    width: 160px;
+    text-align: right;
 }
 
 .providers-table th {
@@ -1014,6 +1028,13 @@ button:disabled {
     letter-spacing: 0.03em;
     text-transform: uppercase;
     padding: 13px var(--space-lg);
+}
+
+#proceed-to-checks {
+    position: sticky;
+    bottom: 0;
+    z-index: 5;
+    box-shadow: 0 -14px 28px rgba(0, 0, 0, 0.72);
 }
 
 #proceed-to-checks:hover:not(:disabled),

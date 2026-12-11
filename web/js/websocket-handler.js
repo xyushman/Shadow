@@ -1,5 +1,6 @@
 import { devLog } from './config.js';
 import liveInterviewUI from './live-interview.js';
+import screenshotService from './screenshot-service.js';
 
 export class WebSocketHandler {
     constructor(stateManager) {
@@ -139,8 +140,20 @@ export class WebSocketHandler {
             case 'api_key_status':
                 this.handleApiKeyStatus(data.payload);
                 break;
+            case 'stt_status':
+                if (data.payload && data.payload.connected === false) {
+                    screenshotService.showNotification(
+                        'Speech-to-Text Offline',
+                        data.payload.message || 'Deepgram is not connected; the app will keep retrying.',
+                        'warning'
+                    );
+                }
+                break;
             case 'transcript_update':
                 this.handleTranscriptUpdate(data.payload);
+                break;
+            case 'interviewer_utterance_end':
+                liveInterviewUI.finishInterviewerUtterance(data.payload?.question);
                 break;
             case 'ai_processing_started':
                 this.handleAiProcessingStarted(data.payload);
@@ -178,6 +191,10 @@ export class WebSocketHandler {
                 break;
             case 'native_audio_status':
                 this.handleNativeAudioStatus(data.payload);
+                break;
+            case 'config_updated':
+                // Echo of a client-originated update (mute, response style,
+                // auto mode). The client already holds this state; not an error.
                 break;
             default:
                 console.warn('Unknown message type:', data.type);
@@ -227,9 +244,14 @@ export class WebSocketHandler {
             : (payload.speaker || 0) === 0;
 
         if (isInterviewer) {
-            liveInterviewUI.addInterviewerQuestion(text, !payload.is_final);
+            liveInterviewUI.addInterviewerQuestion(
+                text, !payload.is_final, payload.speech_final !== false,
+                payload.utterance_id ?? null
+            );
         } else {
-            liveInterviewUI.addCandidateTranscript(text, !payload.is_final);
+            liveInterviewUI.addCandidateTranscript(
+                text, !payload.is_final, payload.speech_final !== false
+            );
         }
     }
     
@@ -313,9 +335,10 @@ export class WebSocketHandler {
 
     handleError(payload) {
         console.error("WebSocket error:", payload);
-        if (window.presetManager) {
-            presetManager.showErrorNotification(payload.message);
-        }
+        // Errors are not all preset-switch failures. Use the generic toast so
+        // the title and the detail match the actual request.
+        const message = payload?.message || 'The request could not be completed.';
+        screenshotService.showNotification('Request Failed', message, 'error');
     }
 
     hideVisionProcessingStatus() {
@@ -393,7 +416,7 @@ export class WebSocketHandler {
             process_all_speakers: true,
             // Which backend input device native capture should open (null = default).
             nativeMicIndex: this.nativeMicIndex ?? null,
-            response_mode: state.responseMode || 'detailed',
+            response_mode: state.responseMode || 'concise',
             answer_mode: state.answerMode || 'automatic',
             auto_mode_enabled: state.autoModeEnabled !== false,
             aiSecondaryProvider: state.selectedSecondaryProvider.name ? {

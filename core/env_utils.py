@@ -1,6 +1,6 @@
 import os
 import re
-from typing import Dict, Optional
+from typing import Optional
 
 from core.paths import config_path
 

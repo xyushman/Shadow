@@ -52,6 +52,70 @@ def is_rate_limit_error(exc: Any) -> bool:
     return any(marker in message for marker in _RATE_LIMIT_MARKERS)
 
 
+def is_auth_error(exc: Any) -> bool:
+    """True for a bad/expired/revoked key (401/403, "invalid api key").
+
+    These are permanent until the user edits the key, so the caller should skip
+    the provider instead of retrying it on the next question.
+    """
+    if error_status_code(exc) in (401, 403):
+        return True
+    message = str(exc).lower()
+    return any(marker in message for marker in (
+        "invalid api key", "invalid_api_key", "incorrect api key",
+        "unauthorized", "authentication", "permission denied",
+        "api key not valid", "invalid key",
+    ))
+
+
+def is_model_error(exc: Any) -> bool:
+    """True when the provider says this model does not exist (404).
+
+    Rotating keys cannot help: every key gets the same 404. The caller should
+    skip the model, not the whole provider.
+    """
+    if error_status_code(exc) == 404:
+        return True
+    message = str(exc).lower()
+    if "model" in message and (
+        "not found" in message or "not exist" in message or "unavailable" in message
+    ):
+        return True
+    return any(marker in message for marker in (
+        "model not found", "model_not_found", "does not exist",
+        "unknown model", "no such model", "not a valid model",
+    ))
+
+
+def is_transient_error(exc: Any) -> bool:
+    """True for an overloaded / unavailable provider (5xx).
+
+    The model is fine and the key is fine; the host is busy. Retrying another
+    key of the same model is pointless, so the caller parks just that model
+    for a few seconds and moves on.
+    """
+    if error_status_code(exc) in (500, 502, 503, 504):
+        return True
+    message = str(exc).lower()
+    return any(marker in message for marker in (
+        "service unavailable", "overloaded", "internal server error",
+        "bad gateway", "gateway timeout", "temporarily unavailable",
+        "server_error", "error code: 500", "error code: 502",
+        "error code: 503", "error code: 504",
+    ))
+
+
+def is_payment_error(exc: Any) -> bool:
+    """True when the account cannot pay for the request (402 / out of credits)."""
+    if error_status_code(exc) == 402:
+        return True
+    message = str(exc).lower()
+    return any(marker in message for marker in (
+        "payment required", "insufficient credit", "insufficient_quota",
+        "requires more credits", "billing",
+    ))
+
+
 def retry_after_seconds(exc: Any) -> Optional[float]:
     """Parse a retry delay (seconds) from headers or the error message."""
     response = getattr(exc, "response", None)

@@ -1,5 +1,6 @@
 import { devLog, devWarn } from './config.js';
 import screenshotService from './screenshot-service.js';
+import autoCapture from './auto-capture.js';
 
 export class StateManager {
     constructor() {
@@ -24,7 +25,7 @@ export class StateManager {
                 model: null,
             },
             selectedLanguages: [],
-            responseMode: 'detailed',
+            responseMode: 'concise',
             answerMode: 'automatic',
             autoModeEnabled: true,
             currentPreset: null,
@@ -92,9 +93,10 @@ export class StateManager {
         // Selecting an OA preset pre-checks the matching Interview Focus boxes.
         // Live Interview / Auto leave the user's manual focus selection alone.
         const presetFocus = {
-            amazon_oa: ['coding', 'behavioral'],
-            infosys_oa: ['coding'],
-            tcs_oa: ['coding', 'dsa'],
+            coding_assessment: ['coding', 'dsa'],
+            behavioral_interview: ['behavioral', 'cultural-fit'],
+            system_design: ['system-design'],
+            mixed_assessment: ['coding', 'dsa', 'system-design', 'behavioral'],
         };
 
         (this.onboardingForm.sessionTypeRadios || []).forEach(radio => {
@@ -281,11 +283,17 @@ export class StateManager {
             if (window.muteManager) {
                 muteManager.setUniversalMute(true);
             }
+
+            // Vision mode is the only place screen capture runs. Auto mode
+            // alone answers from audio; polling the screen there made every
+            // UI repaint queue a vision request and drain the model quota.
+            autoCapture.start();
             
             devLog('👁️ Vision mode activated (global hotkey)');
             console.log('👁️ Vision mode activated - Audio processing paused');
         } else {
             screenshotService.showVisionMode(false);
+            autoCapture.stop();
             
             if (window.muteManager) {
                 muteManager.setUniversalMute(false);
@@ -373,15 +381,12 @@ export class StateManager {
         }
         
         if (!this.appState.visionMode.isActive) {
-            console.warn('⚠️ Screenshots can only be taken in vision mode - use Alt+V to enter vision mode first');
-            if (window.presetManager) {
-                presetManager.showErrorNotification('Enter vision mode first (Alt+V) before taking screenshots');
-            } else {
-                alert('Enter vision mode first (Alt+V) before taking screenshots');
-            }
-            return false;
+            // Vision mode is an audio mute, not a gate. A screenshot read is a
+            // valid request in any live session (OA pages, coding assessment);
+            // requiring Alt+V first made the hotkey look broken.
+            console.log('📸 Screenshot outside vision mode — analyzing without muting audio');
         }
-        
+
         console.log('📸 Taking screenshot via global hotkey');
         return await screenshotService.captureScreenshot();
     }
@@ -400,15 +405,10 @@ export class StateManager {
         }
         
         if (!this.appState.visionMode.isActive) {
-            console.warn('⚠️ Screenshots can only be processed in vision mode - use Alt+V to enter vision mode first');
-            if (window.presetManager) {
-                presetManager.showErrorNotification('Enter vision mode first (Alt+V) before processing screenshots');
-            } else {
-                alert('Enter vision mode first (Alt+V) before processing screenshots');
-            }
-            return false;
+            // Processing queued screenshots does not need the audio mute.
+            console.log('🔄 Processing screenshots outside vision mode');
         }
-        
+
         console.log('🔄 Processing screenshots via global hotkey');
         return await screenshotService.processQueue();
     }
