@@ -1,10 +1,13 @@
 # Nyx
 
-Nyx is a desktop AI assistant that runs as a small always-on-top overlay. It
-transcribes system and microphone audio in real time, generates answers to
-questions it hears, and analyzes screenshots of your screen. The window can be
-excluded from screen capture and hidden from the taskbar, so it stays out of the
-way of whatever you are doing.
+Nyx is a desktop study companion for students. It listens to a live class or a
+recorded lecture, writes the transcript as you go, and turns any question the
+speaker asks into a structured answer on a second pane. When the material is on
+screen instead of in the air - a slide, a problem set, a diagram - you capture it
+and Nyx explains it, step by step, in your language of choice.
+
+It runs as a small always-on-top overlay beside your notes. No second monitor,
+no switching tabs, no lost thread while you are still writing.
 
 The primary target is **Windows 10/11**. A macOS port is in progress on the
 [`macos`](https://github.com/xyushman/Shadow/tree/macos) branch.
@@ -13,32 +16,68 @@ The primary target is **Windows 10/11**. A macOS port is in progress on the
 [![Python 3.9+](https://img.shields.io/badge/Python-3.9+-3776AB?style=flat&logo=python&logoColor=white)](https://python.org)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](#license)
 
-## Features
+## Why students use it
 
-- **Real-time transcription.** Deepgram speech-to-text with continuous streaming
-  and speaker diarization. Both the interviewer and your own responses appear
-  live in the conversation, each with the correct speaker label.
-- **Prompt-free audio.** On Windows, Nyx reads the microphone and system audio
-  directly through WASAPI (including loopback), so there is no browser permission
-  dialog or "sharing your screen" badge. A browser capture path is used only as a
-  fallback if native devices are unavailable.
-- **Answer generation.** Multi-provider LLM support (Cerebras, Groq, Gemini,
-  OpenRouter) with primary/secondary models, automatic failover, and per-provider
-  API key rotation.
-- **Vision analysis.** Capture up to four screenshots, queue them, and process
-  them in a batch. Content type (code, diagram, math, schema, plain text) is
-  detected automatically and the analysis strategy adapts.
-- **Overlay window.** Transparent, always-on-top, adjustable opacity, and
-  optional click-through "ghost" mode.
-- **Screen-capture exclusion.** On Windows the window uses
-  `WDA_EXCLUDEFROMCAPTURE`, so it does not appear in screen recordings or shared
-  screens. While hidden it is removed from the desktop entirely.
-- **Taskbar/Alt+Tab immunity.** The window uses `WS_EX_TOOLWINDOW`, keeping it
-  out of the taskbar and the Alt+Tab switcher.
-- **Global hotkeys.** Every action can be triggered with a system-wide hotkey, so
-  the overlay never needs focus.
-- **Bring your own keys.** All supported providers offer free tiers. The project
-  has no subscriptions or paid tiers.
+- **A lecture moves once.** Miss a definition while writing the previous one and
+  the rest of the hour is guesswork. Nyx keeps the whole hour, in order, with the
+  speaker separated from you.
+- **Questions arrive mid-thought.** "What is a race condition?" is answered about
+  a second after the speaker stops, so the explanation lands while the lecture is
+  still on that topic.
+- **Slides and problem sets are visual.** A screenshot of the exercise is read
+  like a tutor would read it: restate the task, give the method, give the code or
+  the steps, name the complexity.
+- **Study time is not screen time.** The overlay can be excluded from your own
+  recordings and screen shares, so a session recording shows the lecture, not the
+  notes app.
+
+## What it does
+
+- **Live transcription.** Deepgram streaming speech-to-text, one continuous
+  session. The lecturer's voice and yours are labelled separately, so the
+  transcript reads as a dialogue rather than a wall of text.
+- **One card per utterance.** A sentence boundary is not a question. The answer
+  fires on a real pause (Deepgram `UtteranceEnd`), so a three-sentence question
+  becomes one prompt and one answer, not three half-answers.
+- **Fast answers.** Warm questions are answered in roughly 0.6-1.6 s; the first
+  one in a session takes a little longer while the provider chain settles.
+- **Screenshot explainer.** Capture up to four screenshots, queue them, and
+  process them as a batch. The content type (code, diagram, math, schema, plain
+  text) is detected and the explanation adapts.
+- **Study modes.** A session can be set up for a live class, coding practice,
+  spoken practice, system design, a mixed review, or an adaptive mix that follows
+  whatever the material turns into.
+- **Multi-provider AI.** Gemini, Cerebras, Groq and OpenRouter, with a primary
+  and secondary model, automatic failover, per-provider key rotation, and
+  per-model cooldowns. A provider that is out of credit or holding a dead key is
+  parked instead of retried on every question.
+- **Prompt-free audio.** On Windows, Nyx reads the microphone and the system
+  audio (WASAPI loopback) directly, so there is no browser permission dialog and
+  no "sharing your screen" badge. Browser capture is used only when native
+  devices are unavailable.
+- **Overlay window.** Transparent, always-on-top, adjustable opacity, optional
+  click-through "ghost" mode, and global hotkeys so the overlay never needs
+  focus.
+- **Private by default.** The window can be excluded from screen capture
+  (`WDA_EXCLUDEFROMCAPTURE`) and hidden from the taskbar and Alt+Tab
+  (`WS_EX_TOOLWINDOW`).
+- **Bring your own keys.** Every supported provider has a free tier. Nyx has no
+  subscription, no account, and no server of its own.
+
+## Study modes
+
+| Mode | What it is for |
+|---|---|
+| Live Class | Following a lecture or a tutorial in real time. Notes build as the speaker talks. |
+| Adaptive Practice | Material that changes shape - a lecture that turns into a coding exercise. |
+| Coding Practice | Algorithm and implementation problems, answered with code first and complexity after. |
+| Spoken Practice | Explaining concepts out loud, competency and situational questions. |
+| System Design | Architecture, scale, and trade-offs, argued step by step. |
+| Mixed Review | Coding, spoken, and design practice in one session. |
+
+Each mode changes the prompt: a coding answer leads with code, a spoken answer
+leads with a short structure you can say out loud, a design answer leads with the
+requirements and the first bottleneck.
 
 ## Requirements
 
@@ -55,7 +94,7 @@ The primary target is **Windows 10/11**. A macOS port is in progress on the
 ### Option A: Automated launcher (recommended)
 
 Double-click `run.bat`. It checks for Python, creates the virtual environment,
-installs/updates dependencies, and starts the app.
+installs or updates dependencies, and starts the app.
 
 ### Option B: Manual setup
 
@@ -82,362 +121,236 @@ build_exe.bat
 ```
 
 This produces `dist\Nyx\Nyx.exe` (one folder, fastest startup). For a single
-redistributable file use `build_exe.bat onefile`, which produces
-`dist\Nyx.exe` (slower startup, since the bundle is unpacked on each launch).
-Add `debug` as the second argument, e.g. `build_exe.bat onedir debug`, to keep a
-console window while diagnosing a build.
+redistributable file use `build_exe.bat onefile`, which produces `dist\Nyx.exe`
+(slower startup, since the bundle is unpacked on each launch). Add `debug` as the
+second argument, e.g. `build_exe.bat onedir debug`, to keep a console window while
+diagnosing a build.
 
 The build script installs `requirements-build.txt` into `venv` and creates the
 bundle from `Nyx.spec` / `NyxOneFile.spec`. Copy the whole output folder (or the
 single `.exe`) to the target machine. On first launch Nyx creates `.env` and
-`ai_providers.json` **next to the `.exe`** from the bundled templates; edit
-those two files there to add your keys. They stay outside the bundle, so an
-update never overwrites them. Release builds have no console window — check
-`nyx.log` beside the `.exe` for startup diagnostics.
+`ai_providers.json` **next to the `.exe`** from the bundled templates; edit those
+two files there to add your keys. They stay outside the bundle, so an update never
+overwrites them. Release builds have no console window - check `nyx.log` beside
+the `.exe` for startup diagnostics.
 
-## Configuration
-
-### Environment (`.env`)
-
-On first launch the app creates `.env` from `.env.example` automatically. Fill
-in your keys there, or use the **Advanced Config** tab in the UI. At minimum, set
-the Deepgram key. On every launch a short configuration check reports missing or
-placeholder credentials; the full debug dump is only shown when `DEV_MODE=true`.
-
-```env
-# API keys
-DEEPGRAM_API_KEY="your_deepgram_api_key"
-
-# Logging
-LOG_LEVEL=INFO                 # DEBUG, INFO, WARNING, ERROR
-DEV_MODE=false                 # Verbose logging and developer shortcuts
-
-# AI behaviour
-TRACK_CANDIDATE_RESPONSES=true # Track what the candidate says
-INCLUDE_CONVERSATION_HISTORY=true
-MAX_CONVERSATION_HISTORY=24    # Past exchanges to include
-GENERATE_FULL_ANSWERS=true     # Full answers vs. brief hints
-PERSONALIZE_ANSWERS=true       # Tailor answers to your resume/JD
-COMPACT_ANSWER_PROMPT=true     # Small, low-latency prompts (recommended)
-
-# Latency budgets (seconds) — keep totals below the UI's 45s timeout
-VISION_TIMEOUT_S=22            # Per vision model/key attempt
-VISION_TOTAL_TIMEOUT_S=35      # Whole vision fallback chain
-LLM_TIMEOUT_S=25               # Per text model/key attempt
-LLM_TOTAL_TIMEOUT_S=32         # Whole text fallback chain
-MAX_HISTORY_CHARS=1200         # Truncate each past answer in prompts
-MAX_VISION_HISTORY_CHARS=350   # Truncate past vision analyses
-MAX_FALLBACK_MODELS_PER_PROVIDER=2
-
-# Native audio — prompt-free mic + system capture (WASAPI loopback)
-# Picked automatically when available; no browser permission needed.
-
-# Stealth
-STEALTH_MODE=invisible         # invisible (hide-by-default) | blackout
-STEALTH_PEEK_SECONDS=10        # Seconds an Alt+Z peek stays visible (0 = never hide)
-SCREEN_SHARE_SCAN_INTERVAL_S=2.0
-
-# Scrolling (Alt+Up / Alt+Down)
-SCROLL_SPEED_PX=200            # Pixels per tick
-SCROLL_INTERVAL_MS=50          # Milliseconds between ticks
-```
-
-Scroll speed presets:
-
-| Feel | `SCROLL_SPEED_PX` | `SCROLL_INTERVAL_MS` |
-|---|---|---|
-| Slow and precise | `100` | `80` |
-| Default | `200` | `50` |
-| Fast scanning | `400` | `30` |
-
-### AI providers (`ai_providers.json`)
-
-Copy `ai_providers.example.json` to `ai_providers.json` and add your keys. This
-file is git-ignored. The file is an array of provider objects, each with this
-shape:
-
-```jsonc
-{
-  "name": "Cerebras",
-  "baseURL": "https://api.cerebras.ai/v1",
-  "apiKey": "YOUR_KEY",                    // Single key (minimum)
-  "apiKeys": ["KEY_1", "KEY_2"],           // Multiple keys for rotation
-  "models": [
-    { "modelName": "gpt-oss-120b", "description": "GPT-OSS 120B" }
-  ],
-  "visionModels": [
-    { "modelName": "qwen-3.8-27b", "description": "Qwen 3.8 27B" }
-  ],
-  "supportsVision": true,
-  "defaultModel": "gpt-oss-120b",
-  "maxImages": 2
-}
-```
-
-A single provider with one key is enough; additional keys per provider improve
-resilience against rate limits. Providers marked `defaultPrimary` and
-`defaultSecondary` are used first.
-
-Pre-configured providers:
-
-| Provider | Default role | Text models | Vision models | Notes |
-|---|---|---|---|---|
-| Gemini | Primary | Gemini 3.8 Flash, Gemini 4 Argon, 3.6 Flash, 3.5/3.1 Flash Lite | All Gemini models (up to 8 images) | Best vision accuracy |
-| Cerebras | Secondary | GPT-OSS 120B, Qwen 3.8 27B | Qwen 3.8 27B (up to 2 images) | Fastest text and vision |
-| Groq | Optional | GPT-OSS 120B, GPT-OSS 20B, Qwen 3.6 27B | Qwen 3.6 27B (paid tier) | Independent rate limits |
-| OpenRouter | Optional | GPT-OSS 120B and Qwen 3.8 27B, routed to Cerebras/Groq | Routed to Cerebras | Gateway to additional models |
-
-## Usage
+## Using Nyx
 
 1. Run the app (`run.bat`, `python main.py`, or `silent_run.vbs`).
-2. Complete onboarding: profile, resume, job description, and AI models.
-3. The pre-flight check validates microphone access, the backend, Deepgram, and
-   each configured provider. Resolve any failures, then start the session.
-4. During the session, use the global hotkeys below to control the overlay.
+2. Complete onboarding: your name, the course or role you are studying for, and
+   the AI models you want to use.
+3. The pre-flight check validates the microphone, the backend, Deepgram, and each
+   configured provider. Fix anything red, then start the session.
+4. During the session the overlay stays on top of whatever you are reading.
+
+### The live workspace
+
+The session view has two panes:
+
+- **Transcript (left).** The speaker's words accumulate into one card per
+  utterance and close when they stop. Interim text appears while they are still
+  talking, so you can read along.
+- **Answers (right).** The latest answer is shown large; `All` keeps the full
+  history. A composer at the bottom takes a typed or pasted question at any time
+  (`Alt + C`), and the answer appears beside the transcript.
+
+The status pill shows `Listening`, `Thinking`, `Paused`, or `Ready`.
+
+### Screenshot explainer
+
+1. Press `Alt + S` to capture the screen (up to four shots queue up).
+2. Press `Alt + P` to process the queue.
+3. Nyx reads the image: it restates the problem, explains the approach, and for a
+   coding task returns code first, then complexity.
+
+Vision mode (`Alt + V`) mutes the microphone; it is not required in order to take
+a screenshot. A screenshot can be analysed in any live session.
 
 ### Hotkeys
 
+All hotkeys are global: they work while the overlay is unfocused, including
+inside a full-screen lecture window or a slide deck. They are registered with
+`RegisterHotKey`, so Nyx installs no keyboard hook.
+
 | Category | Hotkey | Action |
 |---|---|---|
-| Stealth and window | `Alt + Shift + S` | Activate proctoring stealth mode |
-| | `Alt + Z` | Toggle window visibility |
+| Window | `Alt + Shift + S` | Enter stealth mode (hide the overlay) |
+| | `Alt + Z` | Show / hide the overlay (peek) |
 | | `Alt + X` | Toggle ghost mode (click-through) |
-| | `Alt + 1 / 2 / 3` | Set opacity to 40% / 70% / 100% |
-| Window movement | `Alt + I` / `Alt + J` | Move window up / down |
+| | `Alt + 1 / 2 / 3` | Opacity 40% / 70% / 100% |
+| | `Alt + I` / `Alt + J` | Move window up / down |
 | | `Alt + Left` / `Alt + Right` | Move window left / right |
 | Scrolling | `Alt + Up` / `Alt + Down` | Scroll up / down (hold for continuous) |
-| | `Home` / `End` | Jump to top / bottom |
-| | `Escape` | Toggle reading mode (pause auto-scroll) |
-| Vision | `Alt + V` | Toggle vision mode |
-| | `Alt + S` | Capture screenshot (up to 4) |
+| Capture | `Alt + S` | Capture a screenshot |
 | | `Alt + P` | Process the screenshot queue |
 | | `Alt + R` | Clear the screenshot queue |
-| | `Alt + T` | Cycle the vision model |
-| AI and audio | `Alt + Q` | Switch to the primary model |
-| | `Alt + W` | Switch to the secondary model |
-| | `Alt + E` | Auto-select the fastest healthy provider |
-| | `Alt + M` | Toggle microphone mute |
-| | `Alt + U` | Universal pause/resume of AI processing |
-| | `Alt + O` | Reset the session |
+| | `Alt + V` | Toggle vision mode (mutes the microphone) |
+| | `Alt + T` | Switch vision model |
+| Answering | `Alt + A` | Toggle automatic answering |
+| | `Alt + C` | Ask the clipboard / a typed question |
+| | `Alt + M` | Mute the microphone input to Nyx |
+| | `Alt + U` | Universal mute (pause listening) |
+| | `Alt + D` | Toggle concise / detailed answers |
+| | `Alt + G` / `Alt + B` | Mark the last answer helpful / missed |
+| Models | `Alt + Q` / `Alt + W` | Switch to primary / secondary model |
+| | `Alt + E` | Auto-select the best available model |
+| Session | `Alt + O` | Reset the session |
 
-Scroll speed is configured with `SCROLL_SPEED_PX` and `SCROLL_INTERVAL_MS`.
+## Configuration
 
-## Architecture
+### `.env`
 
-Nyx runs a FastAPI server in a background thread and renders the UI in a
-pywebview window. Window control, hotkeys, and screen-capture exclusion use the
-Win32 API through `ctypes`.
+Copy `.env.example` to `.env` and fill in your values. The file is git-ignored.
 
-### Optional kernel driver (HideProcess)
+| Key | Purpose |
+|---|---|
+| `DEEPGRAM_API_KEY` | Speech-to-text. Required. |
+| `LLM_MAX_TOKENS` | Answer length cap. 900 is spoken-length; raise it for essay answers. |
+| `TRANSCRIPT_SETTLE_MS` | Safety window after the last transcript segment. `UtteranceEnd` normally fires first. |
+| `LIVE_ANSWER_BUDGET_S` | Whole provider chain for a spoken question. |
+| `VISION_MAX_TOKENS` | Screenshot answer cap. Lower it if a provider rejects the request on credit. |
+| `STEALTH_MODE` | `invisible` (default) hides the overlay from your own recordings; `blackout` is the older capture-exclusion mode. |
 
-An optional Windows kernel driver lives under `kernel/HideProcess`. It uses
-Direct Kernel Object Manipulation (DKOM) to unlink a named process from the
-active process list, hiding it from userland tools such as Task Manager.
+### `ai_providers.json`
 
-| Component | Path | Role |
-|-----------|------|------|
-| Driver source | `kernel/HideProcess/driver.c` | Kernel driver implementing DKOM process hiding |
-| Offset header | `kernel/HideProcess/Offset.h` | Dynamic process-structure offset resolution |
-| Build | `kernel/HideProcess/CMakeLists.txt` | CMake build for the `.sys` driver |
-| Userland client | `kernel/userland/hide_client.cpp` | Sends a process name to the driver via `DeviceIoControl` |
-| Build script | `kernel/build_driver.bat` | Automates driver + client build and service install |
-| Hide script | `kernel/hide_process.bat` | Hides a running process by name |
+This file lists providers, keys, models, and which model is the default. Copy
+`ai_providers.example.json` to `ai_providers.json` and edit it. It is git-ignored
+because it holds real keys.
 
-**Prerequisites:** Windows Driver Kit (WDK), CMake, and a C++ compiler (`cl.exe` from Visual Studio or `g++`). Run everything as **Administrator**.
-
-**One-command build + install:**
-
-```bat
-cd kernel
-build_driver.bat
+```json
+[
+  {
+    "name": "Gemini",
+    "baseURL": "https://generativelanguage.googleapis.com/v1beta/openai/",
+    "apiKeys": ["KEY_1", "KEY_2"],
+    "models": [{ "modelName": "gemini-3.8-flash" }],
+    "visionModels": [{ "modelName": "gemini-3.8-flash" }],
+    "supportsVision": true,
+    "defaultModel": "gemini-3.8-flash",
+    "defaultVisionModel": "gemini-3.8-flash",
+    "maxImages": 4
+  }
+]
 ```
 
-This compiles `HideProcess.sys` and `hide_client.exe`, then creates and starts the `hideprocess` kernel service.
+- `apiKeys` is a rotation pool. Rate-limited keys cool down and are skipped; a
+  key that is rejected outright parks the whole provider for five minutes.
+- Any OpenAI-compatible endpoint works. Groq, Cerebras, and OpenRouter are
+  pre-wired in the example file.
+- `maxImages` caps the screenshot batch per model. Smaller models accept fewer
+  images.
 
-**Hide your Python application:**
+You can also edit both files from **Advanced Config** inside the app, which
+validates a key before saving it and reports the reason when it fails (invalid
+key, no credit, timeout).
 
-```bat
-hide_process.bat python.exe
+## How it works
+
+```
+microphone ----\
+                >-- native WASAPI capture -- stereo split --> Deepgram (nova-3)
+system audio ---/        (or browser capture)                      |
+                                                                   v
+                                                     speaker-labelled transcript
+                                                                   |
+                                              UtteranceEnd -> settle window
+                                                                   v
+                                                    prompt builder -> provider chain
+                                                                   |
+                                                          streaming answer (right pane)
 ```
 
-If you bundled your app with PyInstaller, use that `.exe` name instead:
+- **Audio.** `services/audio_capture.py` opens the default microphone and the
+  default output device as a loopback, resamples both to 48 kHz, and interleaves
+  them into one stereo stream (mic on channel 0, system on channel 1). Deepgram
+  multichannel then gives each voice its own channel, which is what makes
+  speaker labelling exact instead of a diarization guess.
+- **Speech-to-text.** `services/stt_service.py` streams to Deepgram with
+  `endpointing=300` and `utterance_end_ms=1000`, and reconnects with exponential
+  backoff on a dropped socket.
+- **Answering.** `api/session_manager.py` accumulates final segments per
+  utterance, answers on `UtteranceEnd` (with a sentence-level timer as a fallback
+  if the event is lost), and streams the reply over the WebSocket.
+- **Providers.** `services/llm_service.py` walks the primary model, its alternate
+  models, then the secondary preset, with key rotation and per-model cooldowns.
+  `services/vision_service.py` does the same for screenshots.
+- **UI.** A pywebview window over a FastAPI backend serves the HTML/CSS/JS in
+  `web/`. `window_manager.py` owns capture exclusion, always-on-top, ghost mode,
+  and the global hotkeys.
 
-```bat
-hide_process.bat MyApplication.exe
+### Project layout
+
 ```
-
-The driver exposes `\\.\HideProcess` and accepts `IOCTL_HIDE_PROCESS` (code
-`0x800`) with the target process name in the input buffer.
-
-**Unhide / cleanup:**
-
-```bat
-sc stop hideprocess
-sc delete hideprocess
+main.py                 entry point: pywebview window, FastAPI app, service boot
+api/                    WebSocket session, config API, per-session state
+core/                   settings, prompts, paths, retry helpers, key resolution
+services/               audio capture, STT, LLM, vision, context
+web/                    the overlay UI (HTML, CSS, ES modules)
+tests/python/           backend unit tests (pytest)
+tests/js/               UI unit tests (node --test)
 ```
-
-> ⚠️ Limitations: Requires a signed driver (or Driver Signature Enforcement disabled). Not PatchGuard-resistant. This only removes the process from the userland process list — it does not rename the process or impersonate another Windows process.
-
-| Component | Path | Role |
-|-----------|------|------|
-| Entry point | `main.py` | FastAPI + Uvicorn server, pywebview window, asyncio orchestration |
-| Window manager | `window_manager.py` | Win32 stealth, global hotkeys, transparency, scrolling |
-| WebSocket API | `api/websocket.py` | Real-time client/server event streaming |
-| Config API | `api/config_api.py` | REST endpoints for settings, providers, transparency |
-| Session manager | `api/session_manager.py` | Session lifecycle and state |
-| LLM service | `services/llm_service.py` | Multi-provider AI with key rotation, failover, health checks |
-| STT service | `services/stt_service.py` | Deepgram real-time transcription with auto-reconnect |
-| Vision service | `services/vision_service.py` | Screenshot analysis with content-type detection |
-| Context manager | `services/context_manager.py` | Profile, resume, JD, conversation history |
-| Prompts | `core/prompts.py` | System prompts and coaching instructions |
-| Config | `core/config.py` | Settings loaded from `.env` |
-| Frontend | `web/` | HTML/CSS/JS with WebSocket streaming |
-
-## Tech stack
-
-| Layer | Technology |
-|---|---|
-| Runtime | Python 3.9+, asyncio |
-| Web framework | FastAPI + Uvicorn |
-| Desktop shell | pywebview |
-| Speech-to-text | Deepgram SDK v3 |
-| LLM clients | OpenAI-compatible SDK (Groq, Cerebras, Gemini, OpenRouter) |
-| Global hotkeys | Win32 `RegisterHotKey` via ctypes |
-| Win32 integration | ctypes (window management, screen-share detection) |
-| Frontend | Vanilla HTML/CSS/JS |
-| Config | pydantic-settings + python-dotenv |
-
-## Obtaining API keys
-
-All supported providers have free tiers. No credit card is required.
-
-### Deepgram (required, speech-to-text)
-
-| | |
-|---|---|
-| Sign up | [console.deepgram.com](https://console.deepgram.com/) |
-| Free tier | $200 in credits (roughly 100+ hours of transcription) |
-
-### Cerebras (recommended, fastest text)
-
-| | |
-|---|---|
-| Sign up | [cloud.cerebras.ai](https://cloud.cerebras.ai/) |
-| Free tier | Free API access, no credit card |
-| Models | `gpt-oss-120b` (fastest text, default), `qwen-3.8-27b` (vision) |
-
-### Groq (recommended, fast text and vision)
-
-| | |
-|---|---|
-| Sign up | [console.groq.com](https://console.groq.com/) |
-| Free tier | Generous rate limits, no credit card |
-| Text models | `openai/gpt-oss-120b`, `openai/gpt-oss-20b` |
-| Vision models | `qwen/qwen3.6-27b` (paid tier) |
-
-### Gemini (recommended, best vision accuracy)
-
-| | |
-|---|---|
-| Sign up | [aistudio.google.com](https://aistudio.google.com/) |
-| Free tier | 15 requests/minute, no credit card |
-| Vision models | `gemini-3.8-flash`, `gemini-4-argon`, `gemini-3.6-flash` |
-
-### OpenRouter (optional gateway)
-
-| | |
-|---|---|
-| Sign up | [openrouter.ai](https://openrouter.ai/) |
-| Free tier | Many free models available |
-
-### Multiple API keys
-
-Multiple keys per provider are supported through the `apiKeys` array. Free tiers
-apply per key, so adding two or three keys per provider raises the effective rate
-limit and reduces interruptions. Nyx rotates between keys and fails over between
-providers automatically.
 
 ## Testing
 
-Install the test tooling and run both suites from the repository root:
+```bash
+# backend
+venv\Scripts\python -m pytest -q
+venv\Scripts\python -m ruff check .
 
-```bat
-venv\Scripts\python.exe -m pip install -r requirements-dev.txt
-venv\Scripts\python.exe -m pytest
-
-npm ci
+# UI
 npm test
 ```
 
-CI runs the same two suites on every push to `main`/`dev` and on every pull
-request (`.github/workflows/ci.yml`).
+`tests/python` covers the answer trigger, transcript accumulation, provider
+fallbacks and cooldowns, audio mixing, path resolution, and the startup checks.
+`tests/js` covers the transcript and answer rendering, the state machine, and the
+message handlers.
 
 ## Troubleshooting
 
-**No audio or transcript during the live interview**
+| Symptom | Cause and fix |
+|---|---|
+| No transcript at all | Deepgram rejected the socket or the key. Check `nyx.log` / the console for `HTTP 400` or `401`. A bad transcription parameter is rejected the same way as a bad key. |
+| Transcript works, no answer | The utterance was not recognised as a question. A bare statement ("So, today we cover trees") waits for the rest; use the answer-now button in the header to answer the buffered text. |
+| Answers are slow on the first question | The primary model is rate limited and the chain is walking fallbacks. The model that worked is remembered, so later questions are fast. |
+| "Rate limit reached" | Every key for that model is cooling down. Add a key, switch preset (`Alt + Q` / `Alt + W`), or wait for the cooldown. |
+| Provider test fails with "invalid API key" | The key is wrong or revoked. The panel now names the reason instead of a generic failure. |
+| Provider test fails with "no credit" | The account is out of balance. OpenRouter, for example, needs credit even for cheap models. |
+| Screenshot returns "vision analysis failed" | Every configured vision model was rejected. Check the vision model in Advanced Config; the console names each provider and reason. |
+| Overlay does not appear in a recording | That is the point. Set `STEALTH_MODE=blackout` if you want the older capture-exclusion behaviour instead. |
+| No audio device found | `pyaudiowpatch` needs a working default input and output. Plug in the headset before starting the session; the app lists the devices it opened in the console. |
 
-1. Verify `DEEPGRAM_API_KEY` in `.env` (a placeholder key is reported at startup).
-2. Check Windows privacy settings: Settings, Privacy, Microphone.
-3. Pick the correct input device in the pre-flight check; the selected device is
-   passed to the native WASAPI capture.
-4. Play some audio and speak — both your voice and the interviewer's voice should
-   appear live with separate speaker labels.
-5. If native capture is unavailable, Nyx falls back to browser capture, which
-   requires granting microphone and screen-audio permissions.
-6. With `DEV_MODE=true`, check the terminal and browser console (F12) for errors.
+## Privacy and responsible use
 
-**AI responses failing or slow**
-
-1. Confirm the keys in `ai_providers.json` are not placeholders.
-2. Press `Alt + E` to auto-select the best available model.
-3. Add more keys to the `apiKeys` array; you may be hitting rate limits.
-4. Check the terminal for error output.
-
-**Vision analysis not working**
-
-1. Configure a vision-capable provider (Gemini or Groq).
-2. Enter vision mode (`Alt + V`) before capturing (`Alt + S`).
-3. Process the queue with `Alt + P`.
-4. Ensure `supportsVision: true` in the provider config.
-
-**Window not visible**
-
-1. Press `Alt + Z` to toggle visibility.
-2. Press `Alt + 3` for full opacity.
-3. Some fullscreen apps override always-on-top; use windowed mode.
-4. Re-enable stealth with `Alt + Shift + S`.
-
-**App will not start**
-
-1. Use `run.bat`, which handles the virtual environment and dependencies.
-2. Verify Python 3.9+ is installed and on `PATH`.
-3. Recreate the environment: remove `venv`, then `python -m venv venv`.
-4. Run `pip install -r requirements.txt` manually.
-5. For the `.exe`, check `nyx.log` next to the executable (or rebuild with
-   `build_exe.bat onedir debug` to see console output).
-
-## Limitations and responsible use
-
-- Stealth Mode relies on Windows APIs. Its behavior differs on other platforms
-  and may be affected by fullscreen or hardware-accelerated capture.
-- Transcription and answers depend on third-party services and network access.
-  Validate generated answers before relying on them.
-- You are responsible for complying with the laws, regulations, company policies,
-  and exam rules that apply to you. Review your target company's or exam
-  provider's policies before using Nyx. Nyx is intended to assist and augment
-  your own knowledge, not to misrepresent your abilities.
+- **Everything runs locally.** The overlay, the transcript, and the notes stay on
+  your machine. The only outbound traffic is to the speech-to-text and AI
+  providers you configured, using your own keys.
+- **Nothing is uploaded to a Nyx server.** There is no Nyx server.
+- **It is a study aid.** Use it to keep up with a lecture, to unpack a problem
+  set, or to check your own explanation. Do not use it to misrepresent what you
+  know: your institution's rules on exams and graded work still apply, and a
+  transcript you did not write is not a substitute for understanding the
+  material.
 
 ## Documentation
 
 | Document | Description |
 |---|---|
-| [PROCTORING_STEALTH_GUIDE.md](PROCTORING_STEALTH_GUIDE.md) | Detailed stealth-mode notes: capture protection and detection considerations |
+| [PROCTORING_STEALTH_GUIDE.md](PROCTORING_STEALTH_GUIDE.md) | Capture protection and detection notes |
 | [SECURITY.md](SECURITY.md) | Vulnerability reporting and secret handling |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Development setup and pull request rules |
+| [FEATURE_LIST.md](FEATURE_LIST.md) | Detailed feature inventory |
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md).
+See [CONTRIBUTING.md](CONTRIBUTING.md). Bug reports and pull requests are
+welcome; run `pytest`, `ruff`, and `npm test` before opening one.
 
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+
+
+
+
